@@ -63,7 +63,7 @@ target_include_directories(SkellSeparator PRIVATE "${skellguidedtourheaders_SOUR
 target_compile_features(SkellSeparator PRIVATE cxx_std_17)
 option(SKELL_ENABLE_STEREO_EVIDENCE "Experimental covariance-aware stereo mask cue" OFF)
 if(SKELL_ENABLE_STEREO_EVIDENCE)
-    target_compile_definitions(SkellSeparator PRIVATE SKELL_WITH_STEREO_EVIDENCE=1)
+    target_compile_definitions(SkellSeparator PUBLIC SKELL_WITH_STEREO_EVIDENCE=1)
 endif()
 target_compile_definitions(SkellSeparator PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
