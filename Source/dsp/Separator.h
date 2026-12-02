@@ -4,6 +4,9 @@
 #include <cstdint>
 #include "SpectralAnalyzer.h"
 #include "MaskEstimator.h"
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+#include "shared/StereoEvidence.h"
+#endif
 
 // CPU-only classical separator; NOT a trained AI/neural model.
 // A future licensed model backend can replace the mask estimator only.
@@ -40,6 +43,9 @@ private:
     std::array<FftBuffer, channels> forward {}, spectrum {};
     FftBuffer maskSpectrum {}, ifftBuffer {};
     MaskEstimator estimator;
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    skellnative::spatial::StereoEvidence<spectralBins> stereoEvidence;
+#endif
     MaskEstimator::Spectrum analysisMagnitude {}, sideMagnitude {}, dryMask {}, wetMask {};
     std::array<int, spectralBins> displayBands {};
     std::array<float, SpectralAnalyzer::bands> displayBandCounts {};
