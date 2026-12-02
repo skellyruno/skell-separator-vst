@@ -87,19 +87,8 @@ jobs:
           path: pluginval-reports/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Report product artifact visibility gate
-        shell: pwsh
-        env:
-          REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
-        run: |
-          if ($env:REPOSITORY_VISIBILITY -eq 'private') {
-            Write-Host 'Repository is private; owner-test product artifact upload is permitted.'
-          }
-          else {
-            Write-Warning ("Repository visibility is '{0}'; product artifact upload is withheld." -f $env:REPOSITORY_VISIBILITY)
-          }
       - name: Upload one-extraction VST3 preview and provenance
-        if: github.event.repository.visibility == 'private'
+        # Default success() condition: failed build/package/installer/pluginval checks prevent upload.
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'SkellSeparator-ExperimentalStereoEvidence-Windows-VST3' || 'SkellSeparator-Windows-VST3' }}

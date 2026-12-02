@@ -149,7 +149,7 @@ Reverb remains a classical estimate. See
 
 1. Upload the contents of this ZIP to a GitHub repository named `skell-separator-vst`.
 2. Open **Actions → Build Windows VST3 → Run workflow**. Pushing to `main` also builds automatically.
-3. Download **SkellSeparator-Windows-VST3** from the successful workflow's Artifacts only when repository visibility is private. This project builds a Windows x64 VST3 only; no Standalone target is configured. On public, internal or unknown visibility, the workflow withholds the product ZIP while still running build, package and pluginval checks.
+3. Download **SkellSeparator-Windows-VST3** (or the explicitly named experimental preview artifact) from a successful workflow's Artifacts. This project builds a Windows x64 VST3 only; no Standalone target is configured. Validated preview packages may be uploaded from public, private or internal repositories.
 4. Install the VST3 bundle into `C:\Program Files\Common Files\VST3\` and rescan in FL Studio. Test with a new project first.
 
 The exact CMake build locally is:
@@ -170,7 +170,7 @@ cmake -S . -B build -A x64 -DJUCE_PATH="C:/JUCE"
 
 ## Owner-test Windows VST3 install, update and rollback
 
-The release workflow stages an **owner-test preview** package with one top-level Skell Separator VST3 bundle and checksum/provenance sidecars. The package manifests record repository visibility and artifact access. Product ZIP upload is permitted only when repository visibility is `private`; public, internal or unknown visibility withholds the product ZIP while validation and non-product diagnostics continue. Existing artifacts from earlier public runs remain publicly accessible and cannot be made private by this guard.
+The release workflow stages an **owner-test preview** package with one top-level Skell Separator VST3 bundle and checksum/provenance sidecars. The package manifests record repository visibility and artifact access. Product ZIP upload is permitted regardless of repository visibility after successful package, installer and pluginval validation. Public-repository artifacts are publicly accessible; they are not private downloads. This permission does not extend to private reference audio, model weights or research data.
 
 Preview-only examples (run PowerShell as Administrator only when using the machine-wide Program Files VST3 directory):
 
@@ -182,7 +182,7 @@ Preview-only examples (run PowerShell as Administrator only when using the machi
 
 The helper refuses malformed or tampered checksum manifests, path traversal, duplicate/case-colliding JSON keys, non-finite JSON numbers, reparse points, unexpected bundle/module layouts, non-AMD64 modules, and invalid existing targets. It stages and verifies the new bundle before replacing the existing one, and preserves a verified pre-update backup. It never deletes presets, FL Studio projects, host state or other VST3 products.
 
-This is **not** a signed installer and does not establish FL Studio compatibility, audio quality, licensing clearance or commercial distribution approval. The package and helper remain owner-test preview tooling until the remaining release gates are accepted; this visibility guard does not change the access of artifacts already uploaded by earlier public runs.
+This is **not** a signed installer and does not establish FL Studio compatibility, audio quality, licensing clearance or commercial distribution approval. The package and helper remain owner-test preview tooling until the remaining release gates are accepted; public preview availability does not constitute commercial release approval.
 
 ## Optional neural build (v1.4)
 
