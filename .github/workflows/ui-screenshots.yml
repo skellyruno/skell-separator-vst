@@ -10,6 +10,10 @@ on:
       - 'tests/ui_renderer.cpp'
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   actual-editor:
     runs-on: ubuntu-24.04
@@ -26,7 +30,7 @@ jobs:
             libxrender-dev libgl1-mesa-dev libglu1-mesa-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libgtk-3-dev
       - name: Configure actual-editor capture with pinned JUCE and SkellCore
-        run: cmake -S . -B build-ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DSKELL_BUILD_UI_RENDERER=ON
+        run: cmake -S . -B build-ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DSKELL_BUILD_UI_RENDERER=ON -DSKELL_ENABLE_STEREO_EVIDENCE=${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'ON' || 'OFF' }}
       - name: Compile actual processor/editor and screenshot harness
         run: cmake --build build-ui --target SkellSeparatorUIRenderer --parallel 2
       - name: Capture and validate real editor scenes
