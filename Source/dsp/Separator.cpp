@@ -31,6 +31,9 @@ void Separator::prepare(double sampleRate)
     }
     for (auto& count : displayBandCounts) count = 1.0f / std::max(1.0f, count);
     estimator.prepare(safeRate);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.prepare(safeRate, hopSize);
+#endif
     reset();
 }
 
@@ -43,6 +46,9 @@ void Separator::reset() noexcept
     for (auto& v : delayedInput) v.fill(0);
     for (auto& v : rawDryDelay) v.fill(0);
     estimator.reset();
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.reset();
+#endif
     dryMask.fill(0.0f);
     wetMask.fill(0.0f);
 }
@@ -125,6 +131,12 @@ void Separator::processFrame(int quality) noexcept
         // Masking on mid alone erased all anti-phase voices into ambience.
         analysisMagnitude[static_cast<size_t>(k)] = std::sqrt(midSquared + sideSquared);
         sideMagnitude[static_cast<size_t>(k)] = std::sqrt(sideSquared);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+        // Covariance from the existing STFT, not assumed microphone geometry.
+        // Distinguish persistent coherent width from decorrelated energy.
+        sideMagnitude[z] *= stereoEvidence.update(z, {spectrum[0][z].real(), spectrum[0][z].imag()},
+                                                     {spectrum[1][z].real(), spectrum[1][z].imag()});
+#endif
     }
     estimator.process(analysisMagnitude, sideMagnitude, quality, dryMask, wetMask);
 

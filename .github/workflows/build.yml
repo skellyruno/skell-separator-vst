@@ -22,7 +22,7 @@ jobs:
       - name: Test release package verifier
         run: python -m unittest discover -s tests -p "test_vst3_package.py" -v
       - name: Configure
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_STEREO_EVIDENCE=${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'ON' || 'OFF' }}
       - name: Build Release VST3
         run: cmake --build build --config Release --parallel 2
       - name: Verify and stage one Windows VST3 bundle
@@ -91,7 +91,7 @@ jobs:
         # Default success() condition: failed build/package/installer/pluginval checks prevent upload.
         uses: actions/upload-artifact@v4
         with:
-          name: SkellSeparator-Windows-VST3
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'SkellSeparator-ExperimentalStereoEvidence-Windows-VST3' || 'SkellSeparator-Windows-VST3' }}
           path: release-stage/**
           if-no-files-found: error
           retention-days: 7

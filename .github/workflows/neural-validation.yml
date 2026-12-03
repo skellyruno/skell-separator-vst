@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   neural-transport:
     runs-on: ubuntu-latest
@@ -58,3 +62,15 @@ jobs:
           python -m py_compile models/train_real_stems.py
       - name: Classical CPU baseline (diagnostic, not a pass/fail threshold)
         run: bash tests/run_cpu_profile.sh 48000 256 8
+      - name: Experimental stereo evidence integrated DSP regression
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8'
+        env:
+          SKELL_STEREO_EVIDENCE: "1"
+        run: bash tests/run_dsp_tests.sh
+      - name: Experimental stereo evidence ASan and UBSan
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8'
+        env:
+          SKELL_STEREO_EVIDENCE: "1"
+          SKELL_SANITIZE: "1"
+          SKELL_TEST_BINARY: /tmp/skell-separator-stereo-evidence-asan
+        run: bash tests/run_dsp_tests.sh
