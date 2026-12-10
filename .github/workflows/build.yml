@@ -88,7 +88,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload one-extraction VST3 preview and provenance
-        # Default success() condition: failed build/package/installer/pluginval checks prevent upload.
+        # Keep the experimental draft's builds validation-only, including manual runs.
+        if: success() && github.head_ref != 'feature/spatial-stereo-evidence-r8' && github.ref != 'refs/heads/feature/spatial-stereo-evidence-r8'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'SkellSeparator-ExperimentalStereoEvidence-Windows-VST3' || 'SkellSeparator-Windows-VST3' }}

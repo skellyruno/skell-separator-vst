@@ -323,6 +323,49 @@ void transportAndModeTests() {
     }
 }
 
+// A seek can start inside an active vowel, not just before a silent lead-in.
+// Check the first hop after launch and reset: valid Voice energy must not
+// disappear into the Ambience residual. This is a synthetic startup contract.
+void startupVoiceSplitTests(int sampleRate)
+{
+    SpectralAnalyzer a;
+    Separator separator(a);
+    separator.prepare(sampleRate);
+    const auto sample = [sampleRate](int n) {
+        if (n < 0 || n >= Separator::hopSize) return 0.0f;
+        const auto theta = 6.283185307179586 * 1200.0 * n / sampleRate;
+        return static_cast<float>(0.18 * std::cos(theta) + 0.08 * std::cos(2.0 * theta));
+    };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        float sourceEnergy = 0.0f, ambienceEnergy = 0.0f;
+        for (int i = 0; i < Separator::latency + Separator::hopSize; ++i)
+        {
+            Separator::Stems stems{};
+            std::array<float, 2> delayed{};
+            separator.processSample(sample(i), sample(i), 0.0f, 1, stems, delayed);
+            for (int c = 0; c < 2; ++c)
+            {
+                if (i < Separator::latency)
+                    for (const auto& stem : stems) assert(stem[static_cast<size_t>(c)] == 0.0f);
+                const auto j = static_cast<size_t>(c);
+                const auto original = sample(i - Separator::latency);
+                assert(std::abs(stems[0][j] + stems[1][j] + stems[2][j] - original) < 2.0e-7f);
+            }
+            if (i >= Separator::latency)
+            {
+                const auto original = sample(i - Separator::latency);
+                sourceEnergy += original * original;
+                ambienceEnergy += stems[0][0] * stems[0][0];
+            }
+        }
+        std::cout << "startup ambience ratio at " << sampleRate << ": "
+                  << ambienceEnergy / sourceEnergy << '\n';
+        assert(ambienceEnergy < 0.8f * sourceEnergy);
+        separator.reset();
+    }
+}
+
 void mixerTests() {
     // Saved project starts in bypass: first sample must equal delayed input.
     StemMixer saved;
@@ -361,6 +404,7 @@ int main() {
     nonfiniteTransportRecoveryTests();
     stereoPolarityTests();
     for (int sr : {44100, 48000, 96000, 192000}) {
+        startupVoiceSplitTests(sr);
         voiceTailAndSilenceTests(sr);
         adaptivePriorTests(sr);
     }
