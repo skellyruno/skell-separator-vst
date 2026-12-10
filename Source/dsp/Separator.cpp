@@ -31,6 +31,9 @@ void Separator::prepare(double sampleRate)
     }
     for (auto& count : displayBandCounts) count = 1.0f / std::max(1.0f, count);
     estimator.prepare(safeRate);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.prepare(safeRate, hopSize);
+#endif
     reset();
 }
 
@@ -43,6 +46,9 @@ void Separator::reset() noexcept
     for (auto& v : delayedInput) v.fill(0);
     for (auto& v : rawDryDelay) v.fill(0);
     estimator.reset();
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.reset();
+#endif
     dryMask.fill(0.0f);
     wetMask.fill(0.0f);
 }
@@ -70,9 +76,9 @@ void Separator::processSample(float left, float right, float monoBlend, int qual
         inputHistory[static_cast<size_t>(ch)][historyIndex] = channelInput[ch];
         delayedInput[static_cast<size_t>(ch)][ringIndex] = channelInput[ch];
     }
-    // Do not synthesize a partially-filled first FFT frame: it can produce
-    // pre-echo in the 1024-sample latency warm-up interval.
-    if (i >= fftSize - 1 && (i & (hopSize - 1)) == hopSize - 1)
+    // Prime the first hops using the known zero history. The inverse only
+    // writes positions corresponding to real (nonnegative) input samples.
+    if ((i & (hopSize - 1)) == hopSize - 1)
         processFrame(quality);
 
     const size_t delayedIndex = static_cast<size_t>((i - latency) & (ringSize - 1));
@@ -125,6 +131,12 @@ void Separator::processFrame(int quality) noexcept
         // Masking on mid alone erased all anti-phase voices into ambience.
         analysisMagnitude[static_cast<size_t>(k)] = std::sqrt(midSquared + sideSquared);
         sideMagnitude[static_cast<size_t>(k)] = std::sqrt(sideSquared);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+        // Covariance from the existing STFT, not assumed microphone geometry.
+        // Distinguish persistent coherent width from decorrelated energy.
+        sideMagnitude[z] *= stereoEvidence.update(z, {spectrum[0][z].real(), spectrum[0][z].imag()},
+                                                     {spectrum[1][z].real(), spectrum[1][z].imag()});
+#endif
     }
     estimator.process(analysisMagnitude, sideMagnitude, quality, dryMask, wetMask);
 
@@ -167,7 +179,10 @@ void Separator::runInverse(int ch, int stem, int64_t frameStart) noexcept
     fft.perform(maskSpectrum.data(), ifftBuffer.data(), true);
     auto& ola = stem == 1 ? dryOla[static_cast<size_t>(ch)]
                           : reverbOla[static_cast<size_t>(ch)];
-    for (int j = 0; j < fftSize; ++j)
+    // A zero-padded FFT can synthesize energy at negative input indices.
+    // Never emit it before the declared latency after startup or reset.
+    const auto first = static_cast<int>(std::max<int64_t>(0, -frameStart));
+    for (int j = first; j < fftSize; ++j)
     {
         const auto destination = static_cast<size_t>((frameStart + j + latency) & (ringSize - 1));
         // Hann perfect overlap-add at hop N/4 has sum 2 (once primed).
