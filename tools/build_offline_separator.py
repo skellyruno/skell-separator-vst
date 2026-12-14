@@ -28,7 +28,9 @@ def verify_binary(binary,engine='classical'):
     source=[v for i in range(n) for v in (.15*math.sin(i*.031)+(.3 if i==1600 else 0),.12*math.cos(i*.023)-(.2 if i==700 else 0))]
     with tempfile.TemporaryDirectory() as td:
         p=Path(td);inp=p/'input.f32';outs=[p/(k+'.f32') for k in ('voice','ambience','reverb')]
-        inp.write_bytes(struct.pack('<'+'f'*(len(source)+latency*2),*source,*([0.0]*(latency*2))))
+        # The neural CLI drains its own fixed-latency tail; classical does not.
+        payload=source if engine=='tiny-neural-experimental' else source+[0.0]*(latency*2)
+        inp.write_bytes(struct.pack('<'+'f'*len(payload),*payload))
         cmd=[str(binary),str(inp),*map(str,outs)]
         if engine=='tiny-neural-experimental':cmd.append('.65')
         subprocess.run(cmd,check=True,timeout=120)
