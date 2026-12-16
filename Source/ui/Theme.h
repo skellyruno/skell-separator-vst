@@ -13,7 +13,8 @@ namespace Theme
     inline const juce::Colour background { 0xff141416 };
     inline const juce::Colour text { 0xffc8c8cc };
     inline const juce::Colour textDim { 0xff8b8b91 };
-    inline const juce::Colour accent { 0xffff4a14 };
+    inline const juce::Colour accent { 0xff90ff44 }; // SkellCore Neon
+    inline const juce::Colour onAccent { 0xff14200e };
     inline const juce::Colour ticks { 0xffececee };
     inline const juce::Colour ticksOff { 0xff55565c };
     inline const juce::Colour navy { 0xff2a3050 };

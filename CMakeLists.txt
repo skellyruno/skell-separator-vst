@@ -15,13 +15,24 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
-# Pinned shared UI tutorial headers; leave existing audio engine untouched.
-FetchContent_Declare(SkellGuidedTourHeaders
-  GIT_REPOSITORY https://github.com/skellyruno/skell-vst-template.git
-  GIT_TAG eb56702153c4373799a4e8e2663e0f158c0115a6
-  GIT_SHALLOW FALSE
-  SOURCE_SUBDIR _guided_tour_headers_only)
-FetchContent_MakeAvailable(SkellGuidedTourHeaders)
+# Shared SkellCore moved to the private skellcore-vst-template repository.
+# Keep the exact previously verified dependency revision. CI checks it out
+# with a read-only credential; local builds may use the pinned offline cache.
+set(SKELL_CORE_SOURCE_DIR "" CACHE PATH "Pinned SkellCore template checkout")
+set(SKELL_CORE_PIN "eb56702153c4373799a4e8e2663e0f158c0115a6")
+if(SKELL_CORE_SOURCE_DIR)
+    if(NOT EXISTS "${SKELL_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/GuidedTour.h")
+        message(FATAL_ERROR "SKELL_CORE_SOURCE_DIR must point to the pinned template root containing SkellCore/include")
+    endif()
+    set(skellguidedtourheaders_SOURCE_DIR "${SKELL_CORE_SOURCE_DIR}")
+else()
+    FetchContent_Declare(SkellGuidedTourHeaders
+        GIT_REPOSITORY https://github.com/skellyruno/skellcore-vst-template.git
+        GIT_TAG ${SKELL_CORE_PIN}
+        GIT_SHALLOW FALSE
+        SOURCE_SUBDIR _guided_tour_headers_only)
+    FetchContent_MakeAvailable(SkellGuidedTourHeaders)
+endif()
 
 juce_add_plugin(SkellSeparator
     COMPANY_NAME "Skell Audio"
@@ -61,6 +72,10 @@ target_sources(SkellSeparator PRIVATE
 
 target_include_directories(SkellSeparator PRIVATE "${skellguidedtourheaders_SOURCE_DIR}/SkellCore/include")
 target_compile_features(SkellSeparator PRIVATE cxx_std_17)
+option(SKELL_ENABLE_STEREO_EVIDENCE "Experimental covariance-aware stereo mask cue" OFF)
+if(SKELL_ENABLE_STEREO_EVIDENCE)
+    target_compile_definitions(SkellSeparator PUBLIC SKELL_WITH_STEREO_EVIDENCE=1)
+endif()
 target_compile_definitions(SkellSeparator PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -104,11 +119,8 @@ endif()
 # Pin the same known revision used by Skell-Preset's verified renderer.
 option(SKELL_BUILD_UI_RENDERER "Build SkellCore real-editor PNG validation harness" OFF)
 if(SKELL_BUILD_UI_RENDERER)
-    FetchContent_Declare(SkellCoreScreenshot
-        GIT_REPOSITORY https://github.com/skellyruno/skell-vst-template.git
-        GIT_TAG eb56702153c4373799a4e8e2663e0f158c0115a6
-        SOURCE_SUBDIR SkellCore)
-    FetchContent_MakeAvailable(SkellCoreScreenshot)
+    # Reuse the same pinned checkout for the real renderer.
+    add_subdirectory("${skellguidedtourheaders_SOURCE_DIR}/SkellCore" "${CMAKE_CURRENT_BINARY_DIR}/SkellCore")
     # Plain executable, not juce_add_console_app: otherwise JUCE's standalone
     # flags conflict with the linked plugin SharedCode target.
     add_executable(SkellSeparatorUIRenderer tests/ui_renderer.cpp)

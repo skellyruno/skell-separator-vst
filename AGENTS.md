@@ -10,3 +10,7 @@ Default **four** offscreen real JUCE screenshots: main, meaningful control/menu 
 **Migration status for THIS repo:** not yet verified with the shared native Quick4 renderer. Before claiming it works, implement a separate opt-in real-editor renderer target that instantiates the actual processor/editor, compile it locally with pinned JUCE/SkellCore, validate the four PNG files and manifest, inspect visual differences, and document the exact current commit. If blocked, explain it explicitly and ask for source/build environment only if not already accessible; never fabricate the current UI.
 
 Keep Windows VST3 build, FL Studio loading, automation, DSP, latency, and CPU validation independently required. **No automatic GitHub Actions screenshot workflow** for everyday UI checks. GitHub can remain source control and independent Windows build fallback.
+
+## Shared Skell Wiki
+
+- Start at the [Skell Wiki index](https://github.com/skellyruno/skell-wiki/blob/main/wiki/index.md) for shared project context, decisions, and conversational intake guidance. It requires authorized GitHub access. This repo’s instructions, current source, and exact-commit evidence remain authoritative; if the wiki is unavailable, proceed from the repo.

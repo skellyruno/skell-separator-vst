@@ -3,6 +3,8 @@
 #include <array>
 #include <atomic>
 #include "dsp/Separator.h"
+#include "dsp/WaveformMonitor.h"
+#include "dsp/FileAuditionQueue.h"
 #include "dsp/StemMixer.h"
 #include "dsp/SpectralAnalyzer.h"
 #include "dsp/StreamingNeural.h"
@@ -17,6 +19,8 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
+    using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
@@ -36,6 +40,10 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     SpectralAnalyzer spectra;
+    WaveformMonitor waveformMonitor;
+    FileAuditionQueue fileAudition;
+    std::atomic<std::uint32_t> auditionHostRate{0};
+    std::atomic<std::uint64_t> stateRevision { 0 };
     std::atomic<float> inputActivity { 0.0f };
     std::atomic<bool> hostBypassActive { false };
     std::atomic<juce::uint32> audioBlockCounter { 0 };
@@ -81,6 +89,8 @@ private:
     skell::NeuralVoiceBlend neuralBlend;
     StemMixer mixer;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monoBlend;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> auditionMix,auditionAB,auditionLevel;
+    std::array<float,2> lastAudition{};
     std::array<std::atomic<float>*, 3> gainParams {}, soloParams {}, muteParams {};
     std::atomic<float>* modeParam = nullptr;
     std::atomic<float>* bypassParam = nullptr;

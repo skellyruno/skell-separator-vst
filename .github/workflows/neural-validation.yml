@@ -5,11 +5,36 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   neural-transport:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Compile and run bounded workspace queue contracts
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/waveform_monitor.cpp -o /tmp/skell-monitor
+          /tmp/skell-monitor
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/file_audition_queue.cpp -o /tmp/skell-audition
+          /tmp/skell-audition
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/preview_resampler.cpp -o /tmp/skell-preview-src
+          /tmp/skell-preview-src
+      - name: Verify finite-range stereo covariance equivalence
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/stereo_covariance_contract.cpp -o /tmp/skell-covariance
+          /tmp/skell-covariance
+      - name: Checkout public pinned JUCE for native file worker test
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 29396c22c93392d6738e021b83196283d6e4d850
+          path: _juce-native-test
+          persist-credentials: false
+      - name: Native JUCE WAV audition worker qualification
+        run: bash tests/run_native_audition_worker.sh "$GITHUB_WORKSPACE/_juce-native-test"
       - name: Compile and run fixed-latency + missed-deadline tests
         run: bash tests/run_neural_contract.sh
       - name: Deterministic non-real-time neural inference (offline bounce)
@@ -58,3 +83,15 @@ jobs:
           python -m py_compile models/train_real_stems.py
       - name: Classical CPU baseline (diagnostic, not a pass/fail threshold)
         run: bash tests/run_cpu_profile.sh 48000 256 8
+      - name: Experimental stereo evidence integrated DSP regression
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8'
+        env:
+          SKELL_STEREO_EVIDENCE: "1"
+        run: bash tests/run_dsp_tests.sh
+      - name: Experimental stereo evidence ASan and UBSan
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8'
+        env:
+          SKELL_STEREO_EVIDENCE: "1"
+          SKELL_SANITIZE: "1"
+          SKELL_TEST_BINARY: /tmp/skell-separator-stereo-evidence-asan
+        run: bash tests/run_dsp_tests.sh

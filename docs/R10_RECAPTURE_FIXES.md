@@ -1,0 +1,2 @@
+# R10 recapture follow-up
+Initial exact-source native compile and 17/17 actual editor scenes passed. Visual inspection of the newly added stale-render scene exposed garbled text in the explanatory line; replace the non-ASCII dash with an ASCII separator for this JUCE/font path. Monitor ruler displayed -0.0s at the right edge; normalize zero and use two decimal places for short time windows. Increase footer font floor and avoid repeating the empty drop prompt in both status and plot. Recapture final source before claiming verification. No DSP changes.

@@ -1,10 +1,10 @@
 #include "PluginEditor.h"
 
 SkellSeparatorAudioProcessorEditor::SkellSeparatorAudioProcessorEditor(SkellSeparatorAudioProcessor& p)
-    : AudioProcessorEditor(&p), processor(p), header(p),
-      ambience(p, 0, "Ambience", "ambience", 0.0f),
-      voice(p, 1, "Voice", "voice", 0.0f),
-      reverb(p, 2, "Voice Reverb", "reverb", 0.0f)
+    : AudioProcessorEditor(&p), processor(p), history(p), header(p, history),
+      ambience(p, history, 0, "Ambience", "ambience", 0.0f),
+      voice(p, history, 1, "Voice", "voice", 0.0f),
+      reverb(p, history, 2, "Voice Reverb", "reverb", 0.0f)
 {
     setLookAndFeel(&style);
     addAndMakeVisible(header);
@@ -96,6 +96,7 @@ void SkellSeparatorAudioProcessorEditor::resized()
           Theme::columnW, Theme::columnH);
     place(reverb, Theme::centres[2] - Theme::columnW * 0.5f, Theme::columnY,
           Theme::columnW, Theme::columnH);
+    if(workspace) workspace->setBounds(0,juce::roundToInt(107*sy),getWidth(),getHeight()-juce::roundToInt(107*sy));
 }
 
 void SkellSeparatorAudioProcessorEditor::timerCallback()
@@ -124,11 +125,7 @@ void SkellSeparatorAudioProcessorEditor::timerCallback()
 void SkellSeparatorAudioProcessorEditor::chooseQuality(int index)
 {
     if (auto* q = processor.apvts.getParameter("quality"))
-    {
-        q->beginChangeGesture();
-        q->setValueNotifyingHost(q->convertTo0to1(static_cast<float>(index)));
-        q->endChangeGesture();
-    }
+        history.set("quality", q->convertTo0to1(static_cast<float>(index)));
 }
 
 void SkellSeparatorAudioProcessorEditor::applyScale(int percent)
@@ -138,10 +135,22 @@ void SkellSeparatorAudioProcessorEditor::applyScale(int percent)
             juce::roundToInt(Theme::designH * percent / 100.0f));
 }
 
+void SkellSeparatorAudioProcessorEditor::showWorkspace()
+{
+    guidedTour.dismiss();
+    if(!workspace){
+        workspace=std::make_unique<AudioWorkspace>(processor,history,[this]{if(workspace)workspace->setVisible(false);});
+        addChildComponent(*workspace);
+    }
+    resized(); workspace->setVisible(true); workspace->toFront(true);
+}
+
 void SkellSeparatorAudioProcessorEditor::showMenu()
 {
     juce::PopupMenu popup;
     popup.addSectionHeader("SKELL SEPARATOR  /  1.13");
+    popup.addItem(52, "Audio Workspace");
+    popup.addSeparator();
     popup.addItem(1, "Reset All");
     popup.addItem(2, "Copy Settings to Clipboard");
     popup.addItem(3, "Input Mono Sum", true,
@@ -155,8 +164,8 @@ void SkellSeparatorAudioProcessorEditor::showMenu()
     popup.addSubMenu("Separation Quality", quality);
     juce::PopupMenu engines;
     const bool experimental = processor.apvts.getRawParameterValue("engineMode")->load() > 0.5f;
-    engines.addItem(60, "Classical (worker idle)", true, !experimental);
-    engines.addItem(61, "Neural (experimental, 48 kHz only)", processor.hasNeuralBackend(), experimental);
+    engines.addItem(60, "Live / Low Latency", true, !experimental);
+    engines.addItem(61, "Studio / Neural (experimental, 48 kHz only)", processor.hasNeuralBackend(), experimental);
     popup.addSubMenu("Processing Engine", engines);
     juce::PopupMenu strengthMenu;
     const float currentStrength = processor.apvts.getRawParameterValue("neuralStrength")->load();
@@ -182,8 +191,9 @@ void SkellSeparatorAudioProcessorEditor::showMenu()
             if (safe == nullptr) return;
             auto& editor = *safe.getComponent();
             auto& p = editor.processor;
-            if (result == 51) editor.showGuidedTour(false);
-            else if (result == 1) p.resetAllParameters();
+            if (result == 52) editor.showWorkspace();
+            else if (result == 51) editor.showGuidedTour(false);
+            else if (result == 1) editor.history.reset();
             else if (result == 2)
             {
                 juce::String out("Skell Separator settings\n");
@@ -198,9 +208,7 @@ void SkellSeparatorAudioProcessorEditor::showMenu()
             {
                 if (auto* prm = p.apvts.getParameter("channelMode"))
                 {
-                    prm->beginChangeGesture();
-                    prm->setValueNotifyingHost(prm->getValue() > 0.5f ? 0.0f : 1.0f);
-                    prm->endChangeGesture();
+                    editor.history.set("channelMode", prm->getValue() > 0.5f ? 0.0f : 1.0f);
                 }
             }
             else if (result >= 10 && result <= 12) editor.chooseQuality(result - 10);
@@ -208,18 +216,14 @@ void SkellSeparatorAudioProcessorEditor::showMenu()
             {
                 if (auto* prm = p.apvts.getParameter("engineMode"))
                 {
-                    prm->beginChangeGesture();
-                    prm->setValueNotifyingHost(prm->convertTo0to1(result == 61 ? 1.0f : 0.0f));
-                    prm->endChangeGesture();
+                    editor.history.set("engineMode", prm->convertTo0to1(result == 61 ? 1.0f : 0.0f));
                 }
             }
             else if (result >= 325 && result <= 400)
             {
                 if (auto* prm = p.apvts.getParameter("neuralStrength"))
                 {
-                    prm->beginChangeGesture();
-                    prm->setValueNotifyingHost(prm->convertTo0to1((result - 300) * 0.01f));
-                    prm->endChangeGesture();
+                    editor.history.set("neuralStrength", prm->convertTo0to1((result - 300) * 0.01f));
                 }
             }
             else if (result == 20 || result == 21) p.setKnobCircular(result == 21);

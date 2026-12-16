@@ -3,7 +3,7 @@
 EngineBadge::EngineBadge() : juce::Button("Processing engine")
 {
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    setTooltip("Switch DSP / experimental neural. Neural requires a 48 kHz host sample rate.");
+    setTooltip("Switch Live / Studio. Experimental Neural requires a 48 kHz host sample rate.");
 }
 
 void EngineBadge::updateState(bool selected, bool available, bool bypassed, bool offline)
@@ -37,19 +37,19 @@ void EngineBadge::paintButton(juce::Graphics& g, bool hover, bool down)
                     : juce::Colours::white.withAlpha(hover ? 0.19f : 0.10f));
     g.drawRoundedRectangle(surface.reduced(0.5f), 4.7f, 1.0f);
     g.setColour(lit ? Theme::accent : juce::Colour(0xff494b54));
-    g.fillRoundedRectangle(5.0f, 4.0f, 31.0f, 18.0f, 3.4f);
-    g.setColour(lit ? juce::Colours::white : Theme::text);
+    g.fillRoundedRectangle(5.0f, 4.0f, 51.0f, 18.0f, 3.4f);
+    g.setColour(lit ? Theme::onAccent : Theme::text);
     g.setFont(Theme::mono(10.5f));
-    g.drawText(neuralSelected ? "AI" : "DSP", 5, 4, 31, 18,
+    g.drawText(neuralSelected ? "STUDIO" : "LIVE", 5, 4, 51, 18,
                juce::Justification::centred, false);
-    g.setColour(modelAvailable ? Theme::text : Theme::textDim);
-    g.setFont(Theme::mono(11.2f));
-    const char* status = neuralSelected ? (modelAvailable ? (offlineMode ? "NEURAL / OFFLINE" : "NEURAL / EXPERIMENTAL") : "NEURAL / UNAVAILABLE")
-                                        : (modelAvailable ? "CLASSICAL / AI READY" : "CLASSICAL / DSP ONLY");
-    g.drawText(status, 41, 2, 174, 22, juce::Justification::centredLeft, false);
+    g.setColour(!neuralSelected || modelAvailable ? Theme::text : Theme::textDim);
+    g.setFont(Theme::mono(10.2f));
+    const char* status = neuralSelected ? (modelAvailable ? "NEURAL (EXP.)" : "NEURAL UNAVAILABLE")
+                                        : "LOW LATENCY";
+    g.drawText(status, 63, 2, 150, 22, juce::Justification::centredLeft, false);
 }
 
-HeaderBar::HeaderBar(SkellSeparatorAudioProcessor& p) : processor(p)
+HeaderBar::HeaderBar(SkellSeparatorAudioProcessor& p, EditHistory& edits) : processor(p), history(edits)
 {
     mode.setTooltip("Switch between mono sum and stereo processing");
     bypass.setTooltip("Use the unprocessed, latency-aligned input");
@@ -60,16 +60,16 @@ HeaderBar::HeaderBar(SkellSeparatorAudioProcessor& p) : processor(p)
     addAndMakeVisible(next);
     addAndMakeVisible(menu);
     bypass.setClickingTogglesState(true);
-    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        p.apvts, "bypass", bypass);
+    bypassAttachment = std::make_unique<juce::ParameterAttachment>(
+        *p.apvts.getParameter("bypass"), [this](float v) { bypass.setToggleState(v > 0.5f, juce::dontSendNotification); });
+    bypassAttachment->sendInitialUpdate();
+    bypass.onClick = [this] { history.set("bypass", bypass.getToggleState() ? 1.0f : 0.0f); };
 
     mode.onClick = [this]
     {
         if (auto* param = processor.apvts.getParameter("channelMode"))
         {
-            param->beginChangeGesture();
-            param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
-            param->endChangeGesture();
+            history.set("channelMode", param->getValue() > 0.5f ? 0.0f : 1.0f);
         }
     };
     engine.onClick = [this]
@@ -79,13 +79,13 @@ HeaderBar::HeaderBar(SkellSeparatorAudioProcessor& p) : processor(p)
         if (!selected && !processor.hasNeuralBackend()) return;
         if (auto* param = processor.apvts.getParameter("engineMode"))
         {
-            param->beginChangeGesture();
-            param->setValueNotifyingHost(param->convertTo0to1(selected ? 0.0f : 1.0f));
-            param->endChangeGesture();
+            history.set("engineMode", param->convertTo0to1(selected ? 0.0f : 1.0f));
         }
     };
-    previous.onClick = [this] { processor.usePreset(processor.getPresetIndex() - 1); };
-    next.onClick = [this] { processor.usePreset(processor.getPresetIndex() + 1); };
+    previous.onClick = [this] { history.undo(); };
+    next.onClick = [this] { history.redo(); };
+    previous.setEnabled(false);
+    next.setEnabled(false);
     menu.onClick = [this] { if (onMenu) onMenu(); };
 }
 
@@ -101,19 +101,14 @@ void HeaderBar::paint(juce::Graphics& g)
     g.drawText("STEM SEPARATOR", 208, 38, 220, 31, juce::Justification::centredLeft, false);
     g.setColour(Theme::textDim.withAlpha(0.55f));
     g.drawLine(432.0f, 42.0f, 432.0f, 92.0f, 1.2f);
-    // Small sample-peak warning for boosted stem gains. It is not a limiter
-    // or a true-peak measurement: no unexpected audio gain changes occur.
-    const auto indicator = juce::Rectangle<float>(920.0f, 48.0f, 47.0f, 20.0f);
-    if (overloadVisible)
-    {
-        g.setColour(Theme::accent.withAlpha(0.20f));
-        g.fillRoundedRectangle(indicator, 5.0f);
-        g.setColour(Theme::accent.withAlpha(0.87f));
-        g.drawRoundedRectangle(indicator, 5.0f, 0.8f);
-    }
-    g.setColour(overloadVisible ? Theme::text : Theme::textDim.withAlpha(0.55f));
-    g.setFont(Theme::mono(12.3f));
-    g.drawText(overloadVisible ? "OVER" : "PEAK", indicator, juce::Justification::centred, false);
+    // Status is diagnostic, never a limiter. Two-line space preserves the arrows.
+    const auto colour = overloadVisible ? juce::Colour(0xffef6b69)
+        : bypassActive ? Theme::textDim : processingActive ? Theme::accent : Theme::textDim;
+    g.setColour(colour.withAlpha(overloadVisible || processingActive ? 0.95f : 0.5f));
+    g.fillEllipse(937.0f, 49.0f, 10.0f, 10.0f);
+    g.setFont(Theme::mono(11.8f));
+    g.drawText(overloadVisible ? "OVERLOAD" : bypassActive ? "BYPASSED" : processingActive ? "ACTIVE" : "IDLE",
+               815, 82, 152, 17, juce::Justification::centredRight, false);
 }
 
 void HeaderBar::resized()
@@ -137,6 +132,7 @@ void HeaderBar::refresh(bool active)
 {
     const auto over = processor.overZeroBlocks.load(std::memory_order_relaxed);
     if (over > lastOverZeroBlocks) overloadHold = 45;
+    else if (over < lastOverZeroBlocks) overloadHold = 0;
     else if (overloadHold > 0) --overloadHold;
     lastOverZeroBlocks = over;
     const bool visible = overloadHold > 0;
@@ -146,6 +142,10 @@ void HeaderBar::refresh(bool active)
     const auto isStereo = processor.apvts.getRawParameterValue("channelMode")->load() > 0.5f;
     const auto isBypassed = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f
                          || processor.hostBypassActive.load(std::memory_order_relaxed);
+    if (processingActive != active || bypassActive != isBypassed)
+    { processingActive = active; bypassActive = isBypassed; repaint(); }
+    previous.setEnabled(history.canUndo());
+    next.setEnabled(history.canRedo());
     const bool selected = processor.apvts.getRawParameterValue("engineMode")->load() > 0.5f;
     // Disable only entering unavailable Neural, never leaving it.
     engine.setEnabled(processor.hasNeuralBackend() || selected);

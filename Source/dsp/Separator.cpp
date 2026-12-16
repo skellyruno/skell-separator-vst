@@ -31,6 +31,9 @@ void Separator::prepare(double sampleRate)
     }
     for (auto& count : displayBandCounts) count = 1.0f / std::max(1.0f, count);
     estimator.prepare(safeRate);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.prepare(safeRate, hopSize);
+#endif
     reset();
 }
 
@@ -43,6 +46,9 @@ void Separator::reset() noexcept
     for (auto& v : delayedInput) v.fill(0);
     for (auto& v : rawDryDelay) v.fill(0);
     estimator.reset();
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+    stereoEvidence.reset();
+#endif
     dryMask.fill(0.0f);
     wetMask.fill(0.0f);
 }
@@ -70,9 +76,9 @@ void Separator::processSample(float left, float right, float monoBlend, int qual
         inputHistory[static_cast<size_t>(ch)][historyIndex] = channelInput[ch];
         delayedInput[static_cast<size_t>(ch)][ringIndex] = channelInput[ch];
     }
-    // Do not synthesize a partially-filled first FFT frame: it can produce
-    // pre-echo in the 1024-sample latency warm-up interval.
-    if (i >= fftSize - 1 && (i & (hopSize - 1)) == hopSize - 1)
+    // Prime the first hops using the known zero history. The inverse only
+    // writes positions corresponding to real (nonnegative) input samples.
+    if ((i & (hopSize - 1)) == hopSize - 1)
         processFrame(quality);
 
     const size_t delayedIndex = static_cast<size_t>((i - latency) & (ringSize - 1));
@@ -125,6 +131,12 @@ void Separator::processFrame(int quality) noexcept
         // Masking on mid alone erased all anti-phase voices into ambience.
         analysisMagnitude[static_cast<size_t>(k)] = std::sqrt(midSquared + sideSquared);
         sideMagnitude[static_cast<size_t>(k)] = std::sqrt(sideSquared);
+#if defined(SKELL_WITH_STEREO_EVIDENCE)
+        // Covariance from the existing STFT, not assumed microphone geometry.
+        // Distinguish persistent coherent width from decorrelated energy.
+        sideMagnitude[z] *= stereoEvidence.update(z, {spectrum[0][z].real(), spectrum[0][z].imag()},
+                                                     {spectrum[1][z].real(), spectrum[1][z].imag()});
+#endif
     }
     estimator.process(analysisMagnitude, sideMagnitude, quality, dryMask, wetMask);
 
@@ -149,29 +161,31 @@ void Separator::processFrame(int quality) noexcept
     }
     analyzer.publish(frame);
 
+    // Two real, Hermitian-masked stems can share one complex inverse FFT.
+    // IFFT(D + iW) = dry + i*wet; no mask, phase or latency changes.
     for (int ch = 0; ch < channels; ++ch)
-        for (int stem = 1; stem <= 2; ++stem)
-            runInverse(ch, stem, frameStart);
+        runInversePair(ch, frameStart);
 }
 
-void Separator::runInverse(int ch, int stem, int64_t frameStart) noexcept
+void Separator::runInversePair(int ch, int64_t frameStart) noexcept
 {
-    const auto& spec = spectrum[static_cast<size_t>(ch)];
+    const auto c = static_cast<size_t>(ch);
+    const auto& spec = spectrum[c];
     for (int k = 0; k < fftSize; ++k)
     {
-        const int mirrored = (k <= fftSize / 2 ? k : fftSize - k);
-        const float mask = stem == 1 ? dryMask[static_cast<size_t>(mirrored)]
-                                     : wetMask[static_cast<size_t>(mirrored)];
-        maskSpectrum[static_cast<size_t>(k)] = spec[static_cast<size_t>(k)] * mask;
+        const auto idx = static_cast<size_t>(k);
+        const auto mirrored = static_cast<size_t>(k <= fftSize / 2 ? k : fftSize - k);
+        const float d = dryMask[mirrored], w = wetMask[mirrored];
+        const float re = spec[idx].real(), im = spec[idx].imag();
+        maskSpectrum[idx] = {re * d - im * w, im * d + re * w};
     }
     fft.perform(maskSpectrum.data(), ifftBuffer.data(), true);
-    auto& ola = stem == 1 ? dryOla[static_cast<size_t>(ch)]
-                          : reverbOla[static_cast<size_t>(ch)];
-    for (int j = 0; j < fftSize; ++j)
+    const auto first = static_cast<int>(std::max<int64_t>(0, -frameStart));
+    for (int j = first; j < fftSize; ++j)
     {
         const auto destination = static_cast<size_t>((frameStart + j + latency) & (ringSize - 1));
-        // Hann perfect overlap-add at hop N/4 has sum 2 (once primed).
-        ola[destination] += 0.5f * window[static_cast<size_t>(j)]
-                            * ifftBuffer[static_cast<size_t>(j)].real();
+        const float weight = 0.5f * window[static_cast<size_t>(j)];
+        dryOla[c][destination] += weight * ifftBuffer[static_cast<size_t>(j)].real();
+        reverbOla[c][destination] += weight * ifftBuffer[static_cast<size_t>(j)].imag();
     }
 }

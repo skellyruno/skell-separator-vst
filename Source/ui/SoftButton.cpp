@@ -25,6 +25,6 @@ void SoftButton::paintButton(juce::Graphics& g, bool hover, bool pressed)
     g.setColour(outlined ? Theme::accent.withAlpha(0.66f) : juce::Colours::white.withAlpha(0.075f));
     g.drawRoundedRectangle(r.reduced(0.5f), 16.0f, 1.1f);
     g.setFont(Theme::mono(16.0f));
-    g.setColour(accentEnabled ? juce::Colours::white : Theme::text);
+    g.setColour(accentEnabled ? Theme::onAccent : Theme::text);
     g.drawText(caption, r, juce::Justification::centred, false);
 }

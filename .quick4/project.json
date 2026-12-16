@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-separator-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "d4d43aa55fc1a684b6c05a25254d81b8b6d5314f",
+  "inspected_cmake_blob": "75e4fee4dad4e75c8e370fea55ac3ebe459e09c7",
+  "mode": "native-audit",
+  "profile": "skell-separator-vst",
+  "target": "SkellSeparatorUIRenderer",
+  "option": "SKELL_BUILD_UI_RENDERER",
+  "juce_tag": "8.0.12",
+  "verification": "verified baseline selection; corrected integration exact-revision capture pending"
+}

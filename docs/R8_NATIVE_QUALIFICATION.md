@@ -1,0 +1,10 @@
+# R8 native workspace and processor qualification
+
+Based on covariance commit 7b63b42f25a41a33a0735b37d56e40196c138c6c. Completed-file waveform geometry and amplitude scale are cached on the message thread. File-state checks are consolidated in the timer; fresh action checks remain. No layout, parameter, mask, model or latency changes.
+
+- Recovered checksum-verified JUCE 8.0.12 offline kit and exact pinned SkellCore tour/renderer headers. Linux Release shared code and x86_64 VST3 bundle built.
+- 13/13 actual-editor scenes; two populated scenes prove two waveform paths built once then reused on a warm repaint.
+- Native processor/file-worker contract: five exact render equivalence cases (mono/stereo 44.1 kHz, Live/Neural 48 kHz, Live 96 kHz); 44.1 to 48 kHz audition max error 0; exact WAV export, overwrite protection, undo and state restoration passed. Actual callback audition routing, host bypass, offline bounce exclusion and release passed.
+- Four instances at 48 kHz/256: 120 simulated audio seconds, 22500 callback groups, mean 352.4 us, p99 568.2 us, max 19905.9 us, deadline 5333.3 us, 2 misses. At 96 kHz/128: 20 simulated seconds, 15000 groups, mean 163.3 us, p99 455.6 us, max 4321.9 us, deadline 1333.3 us, 4 misses. Finite outputs throughout; no real-time certification. Shared Linux container, not a physical host.
+- Quality research (local private recorded vocals, generated backing; 16 conditions, two recordings/four excerpts): Live dry mean SI-SDR 15.25 dB, current Studio 14.56, experimental agreement blend 15.24. Equal-level mix 3.05/3.26/3.24 dB; -6 dB vocal relative to backing -3.00/-2.88/-2.81 dB. Agreement beat Live in all eight generated mixed cases, but not every dry case. Research only; do not promote. Independent recorded music stems remain unavailable.
+- Windows/GUI CI blocked by missing SKELL_CORE_READ_TOKEN (private shared dependency). Linux VST3 build is not Windows or physical FL Studio qualification. No private source dependency or media published, no release/merge.

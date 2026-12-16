@@ -1,19 +1,65 @@
 #include "StemColumn.h"
 
-StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, int index,
-                       juce::String title, const juce::String& stemId, float def)
-    : processor(p), stem(index), heading(std::move(title)), gain(def), meter(p.spectra, index)
+StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, int index,
+                       juce::String title, const juce::String& stemId, float def, bool compact)
+    : processor(p), stem(index), compactLayout(compact), heading(std::move(title)), gain(def), meter(p.spectra, index)
 {
     addAndMakeVisible(gain);
     addAndMakeVisible(solo);
     addAndMakeVisible(mute);
     addAndMakeVisible(meter);
-    gainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        p.apvts, stemId + "Gain", gain);
-    soloAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        p.apvts, stemId + "Solo", solo);
-    muteAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        p.apvts, stemId + "Mute", mute);
+    meter.setVisible(!compactLayout);
+    if(compactLayout){
+        solo.setWideLabel(true);mute.setWideLabel(true);
+        gain.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffe5e8e9));
+    }
+    gain.setName(heading + " gain");
+    gain.setTitle(heading + " gain");
+    const auto gainId = stemId + "Gain";
+    auto* param = p.apvts.getParameter(gainId);
+    gainAttachment = std::make_unique<juce::ParameterAttachment>(*param,
+        [this](float value) { gain.setValue(value, juce::dontSendNotification); });
+    gainAttachment->sendInitialUpdate();
+    gain.onDragStart = [this, param, &p] {
+        dragging = true;
+        dragRevision = p.stateRevision.load(std::memory_order_acquire);
+        dragBefore = dragAfter = param->getValue();
+        gainAttachment->beginGesture();
+    };
+    gain.onValueChange = [this, param, gainId, &history] {
+        const auto value = static_cast<float>(gain.getValue());
+        if (dragging)
+        {
+            gainAttachment->setValueAsPartOfGesture(value);
+            dragAfter = param->getValue();
+        }
+        else history.set(gainId, param->convertTo0to1(value));
+    };
+    gain.onDragEnd = [this, param, gainId, &history, &p] {
+        if (!dragging) return;
+        dragging = false;
+        gainAttachment->endGesture();
+        if (dragRevision == p.stateRevision.load(std::memory_order_acquire)
+            && std::abs(param->getValue()-dragAfter) < 1.0e-6f)
+            history.record(gainId,dragBefore,dragAfter);
+    };
+    auto bind = [&p, &history](RoundIconButton& button, const juce::String& id) {
+        auto* buttonPtr = &button;
+        auto attachment = std::make_unique<juce::ParameterAttachment>(*p.apvts.getParameter(id),
+            [buttonPtr](float v) { buttonPtr->setToggleState(v > 0.5f, juce::dontSendNotification); });
+        attachment->sendInitialUpdate();
+        button.onClick = [buttonPtr, id, &history] {
+            history.set(id, buttonPtr->getToggleState() ? 1.0f : 0.0f);
+        };
+        return attachment;
+    };
+    soloAttachment = bind(solo, stemId + "Solo");
+    muteAttachment = bind(mute, stemId + "Mute");
+    // Compact cards paint the solo outline from the shared attachment state.
+    if(compactLayout) {
+        solo.onStateChange=[this]{repaint();};
+        mute.onStateChange=[this]{repaint();};
+    }
     gain.setTooltip("Drag to adjust " + heading + " level; double-click to reset to 0 dB; right-click to type.");
     solo.setTooltip("Isolate " + heading + " (solo)");
     mute.setTooltip("Silence " + heading + " (mute)");
@@ -21,6 +67,29 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, int index,
 
 void StemColumn::paint(juce::Graphics& g)
 {
+    if(compactLayout)
+    {
+        const auto r=getLocalBounds().toFloat().reduced(0.6f);
+        const float unit=getHeight()/100.0f;
+        juce::ColourGradient surface(juce::Colour(0xff24262a),r.getX(),r.getY(),
+                                    juce::Colour(0xff181a1d),r.getX(),r.getBottom(),false);
+        g.setGradientFill(surface);g.fillRoundedRectangle(r,7.0f*unit);
+        g.setColour(workspaceTarget||solo.getToggleState()?Theme::accent.withAlpha(.65f):juce::Colours::white.withAlpha(.13f));
+        g.drawRoundedRectangle(r,7.0f*unit,1.0f);
+        if(workspaceTarget){
+            g.setColour(Theme::accent);g.fillRoundedRectangle(r.withWidth(2.5f*unit).reduced(0,8.f*unit),1.f);
+        }
+        auto textArea=r.withTrimmedLeft(static_cast<float>(gain.getRight())+9.0f*unit).reduced(3.0f*unit,0);
+        g.setColour(workspaceTarget?Theme::accent:Theme::text);
+        g.setFont(Theme::display(juce::jmax(12.5f,17.0f*unit)));
+        g.drawFittedText(heading,textArea.removeFromTop(30.0f*unit).toNearestInt(),
+                         juce::Justification::bottomLeft,1);
+        g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(10.5f,13.0f*unit)));
+        const auto detail=mute.getToggleState()?"MUTED IN MIX":solo.getToggleState()?"SOLO IN MIX":
+            stem==0?"RESIDUAL":stem==1?"VOCAL ESTIMATE":"REVERB ESTIMATE";
+        g.drawFittedText(detail,textArea.removeFromTop(20.0f*unit).toNearestInt(),juce::Justification::centredLeft,1);
+        return;
+    }
     g.addTransform(juce::AffineTransform::scale(getWidth() / Theme::columnW,
                                                  getHeight() / Theme::columnH));
     const auto panel = juce::Rectangle<float>(7.5f, 1.0f, 295.0f, 469.0f);
@@ -53,6 +122,22 @@ void StemColumn::paint(juce::Graphics& g)
 
 void StemColumn::resized()
 {
+    if(compactLayout)
+    {
+        if(getWidth()<=0||getHeight()<=0)return;
+        const float u=getHeight()/100.0f;
+        const int kh=juce::jmax(1,getHeight()-juce::roundToInt(4*u));
+        const int kw=juce::roundToInt(kh*260.0f/331.0f);
+        gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(2*u),kw,kh);
+        gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(14,juce::roundToInt(19*u)));
+        const int height=juce::roundToInt(34*u);
+        const int x=gain.getRight()+juce::roundToInt(10*u),y=juce::roundToInt(58*u);
+        const int gap=juce::jmax(4,juce::roundToInt(6*u));
+        const int width=juce::jmax(1,(getWidth()-x-gap-juce::roundToInt(9*u))/2);
+        solo.setBounds(x,y,width,height);mute.setBounds(x+width+gap,y,width,height);
+        meter.setBounds(0,0,1,1);
+        return;
+    }
     const float sx = getWidth() / Theme::columnW;
     const float sy = getHeight() / Theme::columnH;
     auto place = [sx, sy](juce::Component& c, float x, float y, float w, float h)

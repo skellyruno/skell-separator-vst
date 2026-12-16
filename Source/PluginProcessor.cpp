@@ -61,6 +61,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellSeparatorAudioProcessor
 void SkellSeparatorAudioProcessor::prepareToPlay(double sampleRate, int)
 {
     spectra.reset();
+    waveformMonitor.resetProducer();
+    fileAudition.pause();
+    auditionHostRate.store(static_cast<std::uint32_t>(juce::roundToInt(sampleRate)),std::memory_order_release);
+    auditionMix.reset(sampleRate,0.005); auditionMix.setCurrentAndTargetValue(0.0f);
+    auditionAB.reset(sampleRate,0.005); auditionAB.setCurrentAndTargetValue(1.0f);
+    auditionLevel.reset(sampleRate,0.005); auditionLevel.setCurrentAndTargetValue(0.0f);
+    lastAudition={};
     inputActivity.store(0.0f, std::memory_order_relaxed);
     overZeroBlocks.store(0, std::memory_order_relaxed);
     hostBypassActive.store(false, std::memory_order_relaxed);
@@ -109,6 +116,8 @@ void SkellSeparatorAudioProcessor::prepareToPlay(double sampleRate, int)
 void SkellSeparatorAudioProcessor::releaseResources()
 {
     neural.stop();
+    fileAudition.pause();
+    auditionHostRate.store(0,std::memory_order_release);
 }
 
 bool SkellSeparatorAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout) const
@@ -167,6 +176,15 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
     bool overZero = false;
     Separator::Stems stemSamples {};
     std::array<float, 2> rawDelayed {};
+    const bool monitoring = waveformMonitor.beginBlock();
+    const auto auditionToken=fileAudition.generation();
+    fileAudition.discardStale(auditionToken);
+    // Audition must never enter an offline bounce, host or plug-in bypass.
+    const bool auditionAllowed=!isNonRealtime()&&!bypassRequested&&fileAudition.rate()!=0
+        &&fileAudition.rate()==auditionHostRate.load(std::memory_order_relaxed);
+    if(!auditionAllowed){fileAudition.pause();auditionMix.setCurrentAndTargetValue(0.0f);auditionLevel.setCurrentAndTargetValue(0.0f);}
+    auditionAB.setTargetValue(fileAudition.isProcessed()?1.0f:0.0f);
+    const bool auditionRoute=auditionAllowed&&(fileAudition.isPlaying()||auditionMix.getCurrentValue()>0.0f);
     for (int i = 0; i < n; ++i)
     {
         // Hosts occasionally deliver nonfinite samples during plugin/transport
@@ -211,7 +229,23 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
             neuralBlend.apply(stemSamples, false, {});
         }
         ++neuralSampleIndex;
-        const auto out = mixer.mix(stemSamples, rawDelayed);
+        auto out = mixer.mix(stemSamples, rawDelayed);
+        if (monitoring) waveformMonitor.sample(rawDelayed[0], channels==2 ? rawDelayed[1] : rawDelayed[0],
+                                              out[0], channels==2 ? out[1] : out[0]);
+        if(auditionRoute){
+            FileAuditionQueue::Frame f;
+            if(fileAudition.consume(f,auditionToken)){
+                const float ab=auditionAB.getNextValue();
+                for(size_t ch=0;ch<2;++ch)lastAudition[ch]=f.original[ch]+ab*(f.processed[ch]-f.original[ch]);
+                auditionLevel.setTargetValue(1.0f);
+            }else auditionLevel.setTargetValue(0.0f);
+            // While auditioning, an empty queue fades to silence, not the
+            // unrelated live track. Pause/EOF crossfades back to the host.
+            auditionMix.setTargetValue(fileAudition.isPlaying()?1.0f:0.0f);
+            const float wet=auditionMix.getNextValue(),level=auditionLevel.getNextValue();
+            for(size_t ch=0;ch<2;++ch)out[ch]+=wet*(level*lastAudition[ch]-out[ch]);
+            peak=std::max(peak,std::max(std::abs(out[0]),std::abs(out[1])));
+        }
         l[i] = out[0];
         if (r != nullptr) r[i] = out[1];
         // DAW floating-point buses can exceed 0 dBFS without numerical
@@ -287,6 +321,7 @@ void SkellSeparatorAudioProcessor::setStateInformation(const void* data, int siz
             presetIndex.store(juce::jlimit(0, 3, static_cast<int>(tree.getProperty("preset", 0))));
             circularKnobs.store(static_cast<bool>(tree.getProperty("circularKnobs", false)));
             apvts.replaceState(tree);
+            stateRevision.fetch_add(1, std::memory_order_release);
         }
 }
 

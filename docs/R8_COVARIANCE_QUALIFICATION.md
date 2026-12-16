@@ -1,0 +1,7 @@
+# R8 covariance optimization
+Baseline: 7d228658ffee3a59a6451b1a1eefa8312ccfd26f. Only the optional stereo-evidence covariance kernel changes. Finite float inputs bound squared covariance terms within double range, permitting the direct square-root expression instead of two generic hypot operations. No mask, state ID, latency, or UI change.
+- Native JUCE 8.0.12 FFT DSP, 24 cases, 2,359,296 output floats: byte-identical to R7 (SHA-256 a8f236c8ec707fe4a3f4b2b272564fd43315f246ac3fdb05646ffece755e2c71).
+- 360,000 direct reference comparisons across 8–384 kHz, extreme finite/nonfinite inputs and correlation cases: zero maximum float difference. Normal and ASan/UBSan reference tests and integrated DSP tests passed.
+- Four DSP instances, 48 kHz/256 samples, 60 simulated seconds each run. R7 five measured means in microseconds: 442.561, 446.030, 450.868, 447.272, 441.086. R8 three: 415.362, 397.662, 408.116. Pooled means 445.563 and 407.047; 8.64% reduction. Not equal repetition counts, shared container timing, not full plugin or physical host. Deadline misses still observed (6 across 56250 baseline groups; 5 across 33750 candidate groups), so no real-time certification.
+- Rejected completed-window noise-floor cache: exact audio parity, but mean 446.632 vs 446.486 us across three runs per configuration. No repeatable gain; do not adopt.
+- Windows private dependency secret remains unresolved. Neural quality, independently recorded instrumental/wet references, full native editor and physical FL Studio release qualification remain outstanding.
