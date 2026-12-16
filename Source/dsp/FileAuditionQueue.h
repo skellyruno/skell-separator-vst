@@ -4,9 +4,8 @@
 #include <cstdint>
 #include <algorithm>
 
-// One file-decoding producer, one host audio consumer. All storage is fixed;
-// only the message thread issues configure/seek commands. No ref-counting,
-// heap allocation, locks or file access in the callback.
+// Single producer and consumer. A generation-tagged atomic cursor protects
+// seek/play/pause/EOF from a stale callback overwriting a newer UI command.
 class FileAuditionQueue final
 {
 public:
@@ -16,28 +15,35 @@ public:
         std::uint32_t generation=0;
     };
     static constexpr std::uint32_t capacity=8192;
-    void configure(std::int64_t frames, std::uint32_t rate) noexcept
+    void configure(std::int64_t frames,std::uint32_t rate) noexcept
     {
         pause();
-        length.store(std::max<std::int64_t>(0,frames),std::memory_order_release);
+        length.store(std::clamp<std::int64_t>(frames,0,positionMask),std::memory_order_release);
         sampleRate.store(rate,std::memory_order_release);
         seek(0);
     }
+    // Message thread only. A seek publishes the new cursor before the request;
+    // a consumer with the old generation can never update that new cursor.
     void seek(std::int64_t index) noexcept
     {
-        index=std::clamp<std::int64_t>(index,0,duration());
-        requestedIndex.store(index,std::memory_order_relaxed);
-        position.store(index,std::memory_order_relaxed);
-        requestGeneration.fetch_add(1,std::memory_order_release);
+        const auto pos=static_cast<std::uint64_t>(std::clamp<std::int64_t>(index,0,duration()));
+        auto old=cursor.load(std::memory_order_acquire);
+        std::uint64_t next;
+        do {
+            const auto gen=static_cast<std::uint32_t>(token(old)+1u);
+            next=(std::uint64_t(gen)<<32)|pos;
+            if(pos<static_cast<std::uint64_t>(duration()))next|=old&playMask;
+        }while(!cursor.compare_exchange_weak(old,next,std::memory_order_acq_rel,std::memory_order_acquire));
+        requested.store(next&~playMask,std::memory_order_release);
     }
-    std::int64_t seekIndex() const noexcept { return requestedIndex.load(std::memory_order_relaxed); }
-    std::uint32_t generation() const noexcept { return requestGeneration.load(std::memory_order_acquire); }
+    std::int64_t seekIndex() const noexcept { return static_cast<std::int64_t>(requested.load(std::memory_order_acquire)&positionMask); }
+    std::uint32_t generation() const noexcept { return token(requested.load(std::memory_order_acquire)); }
     std::int64_t duration() const noexcept { return length.load(std::memory_order_acquire); }
-    std::int64_t currentPosition() const noexcept { return position.load(std::memory_order_relaxed); }
+    std::int64_t currentPosition() const noexcept { return static_cast<std::int64_t>(cursor.load(std::memory_order_acquire)&positionMask); }
     std::uint32_t rate() const noexcept { return sampleRate.load(std::memory_order_acquire); }
-    void play() noexcept { if(duration()>0)playing.store(true,std::memory_order_release); }
-    void pause() noexcept { playing.store(false,std::memory_order_release); }
-    bool isPlaying() const noexcept { return playing.load(std::memory_order_acquire); }
+    void play() noexcept { if(currentPosition()<duration())cursor.fetch_or(playMask,std::memory_order_acq_rel); }
+    void pause() noexcept { cursor.fetch_and(~playMask,std::memory_order_acq_rel); }
+    bool isPlaying() const noexcept { return (cursor.load(std::memory_order_acquire)&playMask)!=0; }
     void setLoop(bool v) noexcept { loop.store(v,std::memory_order_release); }
     bool isLooping() const noexcept { return loop.load(std::memory_order_acquire); }
     void setProcessed(bool v) noexcept { processedSelected.store(v,std::memory_order_release); }
@@ -47,42 +53,49 @@ public:
     bool push(const Frame& f) noexcept
     {
         const auto w=write.load(std::memory_order_relaxed);
-        if(f.generation!=generation() || w-read.load(std::memory_order_acquire)>=capacity)return false;
+        if(f.generation!=generation()||w-read.load(std::memory_order_acquire)>=capacity)return false;
         slots[w%capacity]=f;
         write.store(w+1u,std::memory_order_release);
         return true;
     }
-    // Consumer only. Retire old seeks without modifying the producer index.
-    void discardStale(std::uint32_t token) noexcept
+    void discardStale(std::uint32_t gen) noexcept
     {
-        for(std::uint32_t n=0;n<capacity;++n) {
-            if(token!=generation())return;
+        for(std::uint32_t n=0;n<capacity;++n){
+            if(gen!=generation())return;
             const auto r=read.load(std::memory_order_relaxed);
-            if(r==write.load(std::memory_order_acquire) || slots[r%capacity].generation==token)return;
+            if(r==write.load(std::memory_order_acquire)||slots[r%capacity].generation==gen)return;
             read.store(r+1u,std::memory_order_release);
         }
     }
-    bool consume(Frame& f,std::uint32_t token) noexcept
+    bool consume(Frame& f,std::uint32_t gen) noexcept
     {
-        if(!isPlaying() || token!=generation())return false;
+        auto old=cursor.load(std::memory_order_acquire);
+        if(!(old&playMask)||token(old)!=gen||gen!=generation())return false;
         const auto r=read.load(std::memory_order_relaxed);
-        if(r==write.load(std::memory_order_acquire) || slots[r%capacity].generation!=token)return false;
-        f=slots[r%capacity];
+        if(r==write.load(std::memory_order_acquire)||slots[r%capacity].generation!=gen)return false;
+        const auto sample=slots[r%capacity];
+        if(sample.index!=static_cast<std::int64_t>(old&positionMask))return false;
+        const auto end=duration();
+        auto next=(std::uint64_t(gen)<<32)|playMask;
+        if(sample.index+1>=end){
+            if(!isLooping())next=(std::uint64_t(gen)<<32)|static_cast<std::uint64_t>(end);
+        }else next|=static_cast<std::uint64_t>(sample.index+1);
+        // Never consume or move the cursor when a seek or pause wins the race.
+        if(!cursor.compare_exchange_strong(old,next,std::memory_order_acq_rel,std::memory_order_acquire))return false;
         read.store(r+1u,std::memory_order_release);
-        if(token!=generation())return false;
-        const auto next=f.index+1;
-        if(next>=duration()) {
-            if(isLooping())position.store(0,std::memory_order_relaxed);
-            else { position.store(duration(),std::memory_order_relaxed); pause(); }
-        } else position.store(next,std::memory_order_relaxed);
+        f=sample;
         return true;
     }
 private:
+    static constexpr std::uint64_t playMask=1ULL<<31,positionMask=playMask-1;
+    static std::uint32_t token(std::uint64_t v) noexcept { return static_cast<std::uint32_t>(v>>32); }
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free &&
+                  std::atomic<std::uint64_t>::is_always_lock_free &&
                   std::atomic<std::int64_t>::is_always_lock_free &&
                   std::atomic<bool>::is_always_lock_free,"File audition requires lock-free atomics");
     std::array<Frame,capacity> slots{};
-    std::atomic<std::uint32_t> read{0},write{0},requestGeneration{0},sampleRate{0};
-    std::atomic<std::int64_t> length{0},requestedIndex{0},position{0};
-    std::atomic<bool> playing{false},loop{false},processedSelected{true};
+    std::atomic<std::uint32_t> read{0},write{0},sampleRate{0};
+    std::atomic<std::uint64_t> requested{0},cursor{0};
+    std::atomic<std::int64_t> length{0};
+    std::atomic<bool> loop{false},processedSelected{true};
 };

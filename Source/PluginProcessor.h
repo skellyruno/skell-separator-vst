@@ -19,6 +19,8 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
+    using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
@@ -87,7 +89,7 @@ private:
     skell::NeuralVoiceBlend neuralBlend;
     StemMixer mixer;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monoBlend;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> auditionMix,auditionAB;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> auditionMix,auditionAB,auditionLevel;
     std::array<float,2> lastAudition{};
     std::array<std::atomic<float>*, 3> gainParams {}, soloParams {}, muteParams {};
     std::atomic<float>* modeParam = nullptr;

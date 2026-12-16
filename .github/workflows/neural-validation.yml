@@ -20,6 +20,8 @@ jobs:
           /tmp/skell-monitor
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/file_audition_queue.cpp -o /tmp/skell-audition
           /tmp/skell-audition
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/preview_resampler.cpp -o /tmp/skell-preview-src
+          /tmp/skell-preview-src
       - name: Compile and run fixed-latency + missed-deadline tests
         run: bash tests/run_neural_contract.sh
       - name: Deterministic non-real-time neural inference (offline bounce)

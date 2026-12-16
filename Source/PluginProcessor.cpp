@@ -66,6 +66,7 @@ void SkellSeparatorAudioProcessor::prepareToPlay(double sampleRate, int)
     auditionHostRate.store(static_cast<std::uint32_t>(juce::roundToInt(sampleRate)),std::memory_order_release);
     auditionMix.reset(sampleRate,0.005); auditionMix.setCurrentAndTargetValue(0.0f);
     auditionAB.reset(sampleRate,0.005); auditionAB.setCurrentAndTargetValue(1.0f);
+    auditionLevel.reset(sampleRate,0.005); auditionLevel.setCurrentAndTargetValue(0.0f);
     lastAudition={};
     inputActivity.store(0.0f, std::memory_order_relaxed);
     overZeroBlocks.store(0, std::memory_order_relaxed);
@@ -181,7 +182,7 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
     // Audition must never enter an offline bounce, host or plug-in bypass.
     const bool auditionAllowed=!isNonRealtime()&&!bypassRequested&&fileAudition.rate()!=0
         &&fileAudition.rate()==auditionHostRate.load(std::memory_order_relaxed);
-    if(!auditionAllowed){fileAudition.pause();auditionMix.setCurrentAndTargetValue(0.0f);}
+    if(!auditionAllowed){fileAudition.pause();auditionMix.setCurrentAndTargetValue(0.0f);auditionLevel.setCurrentAndTargetValue(0.0f);}
     auditionAB.setTargetValue(fileAudition.isProcessed()?1.0f:0.0f);
     const bool auditionRoute=auditionAllowed&&(fileAudition.isPlaying()||auditionMix.getCurrentValue()>0.0f);
     for (int i = 0; i < n; ++i)
@@ -236,10 +237,14 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
             if(fileAudition.consume(f,auditionToken)){
                 const float ab=auditionAB.getNextValue();
                 for(size_t ch=0;ch<2;++ch)lastAudition[ch]=f.original[ch]+ab*(f.processed[ch]-f.original[ch]);
-                auditionMix.setTargetValue(1.0f);
-            }else auditionMix.setTargetValue(0.0f);
-            const float wet=auditionMix.getNextValue();
-            for(size_t ch=0;ch<2;++ch)out[ch]+=wet*(lastAudition[ch]-out[ch]);
+                auditionLevel.setTargetValue(1.0f);
+            }else auditionLevel.setTargetValue(0.0f);
+            // While auditioning, an empty queue fades to silence, not the
+            // unrelated live track. Pause/EOF crossfades back to the host.
+            auditionMix.setTargetValue(fileAudition.isPlaying()?1.0f:0.0f);
+            const float wet=auditionMix.getNextValue(),level=auditionLevel.getNextValue();
+            for(size_t ch=0;ch<2;++ch)out[ch]+=wet*(level*lastAudition[ch]-out[ch]);
+            peak=std::max(peak,std::max(std::abs(out[0]),std::abs(out[1])));
         }
         l[i] = out[0];
         if (r != nullptr) r[i] = out[1];

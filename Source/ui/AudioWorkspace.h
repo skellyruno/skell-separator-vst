@@ -33,7 +33,7 @@ public:
         stop.onClick=[this]{processor.fileAudition.pause();processor.fileAudition.seek(0);};
         loop.onClick=[this]{processor.fileAudition.setLoop(loop.getToggleState());};
         ab.onClick=[this]{processor.fileAudition.setProcessed(ab.getToggleState());};
-        seek.onValueChange=[this]{if(prepareAudition())processor.fileAudition.seek(static_cast<std::int64_t>(seek.getValue()*processor.fileAudition.duration()));};
+        seek.onValueChange=[this]{if(prepareAudition())processor.fileAudition.seek(static_cast<std::int64_t>(seek.getValue()*static_cast<double>(processor.fileAudition.duration())));};
         target.addItem("Current mix",1); target.addItem("Ambience",2);
         target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
         monitor.onClick=[this]{setFileMode(false);};
@@ -111,7 +111,7 @@ public:
             label=stale()?"Settings or source changed — render again":("Preview ready: "+source.getFileName());
             if(exportJob&&exportJob->done.load(std::memory_order_acquire))
                 label=exportJob->error.isEmpty()?("Saved: "+exportJob->output.getFileName()):exportJob->error;
-            if(!stale()&&!canPreview())label+="  /  audition requires matching DAW sample rate";
+            if(!stale()&&!canPreview())label+="  /  audition requires an active supported host rate";
             else if(auditionWorker&&auditionWorker->failed.load(std::memory_order_acquire))label+="  /  audition decode failed";
             else if(processor.fileAudition.isPlaying())label+="  /  audition via DAW output";
         }
@@ -121,7 +121,7 @@ public:
         float scale=1.0f;
         if (!fileMode) for (const auto& b:live)
             scale=std::max({scale,std::abs(b.inputMin),std::abs(b.inputMax),std::abs(b.outputMin),std::abs(b.outputMax)});
-        else if (ready()) for (int i=0;i<WorkspaceRender::bins;++i)
+        else if (ready()) for (std::size_t i=0;i<job->original.size();++i)
             scale=std::max({scale,std::abs(job->original[i].lo),std::abs(job->original[i].hi),
                 std::abs(job->processed[i].lo),std::abs(job->processed[i].hi)});
         drawWave(g,first,"INPUT",false,scale);
@@ -185,15 +185,19 @@ private:
     }
     bool canPreview() const
     {
-        return ready()&&!stale()&&job->lengthFrames>0&&
-            std::abs(job->sampleRate-static_cast<double>(processor.auditionHostRate.load(std::memory_order_acquire)))<0.5
-            &&job->input.getSize()==job->sourceBytes&&job->input.getLastModificationTime()==job->sourceModified;
+        return ready()&&!stale()&&PreviewResampler::outputLength(job->lengthFrames,
+            static_cast<std::uint32_t>(juce::roundToInt(job->sampleRate)),
+            processor.auditionHostRate.load(std::memory_order_acquire))>0;
     }
     bool prepareAudition()
     {
         if(!canPreview())return false;
-        if(auditionWorker)return !auditionWorker->failed.load(std::memory_order_acquire);
-        processor.fileAudition.configure(job->lengthFrames,static_cast<std::uint32_t>(juce::roundToInt(job->sampleRate)));
+        const auto rate=processor.auditionHostRate.load(std::memory_order_acquire);
+        if(auditionWorker&&processor.fileAudition.rate()==rate)
+            return !auditionWorker->failed.load(std::memory_order_acquire);
+        closeAudition();
+        processor.fileAudition.configure(PreviewResampler::outputLength(job->lengthFrames,
+            static_cast<std::uint32_t>(juce::roundToInt(job->sampleRate)),rate),rate);
         processor.fileAudition.setLoop(loop.getToggleState());
         processor.fileAudition.setProcessed(ab.getToggleState());
         auditionWorker=std::make_unique<FileAuditionWorker>(processor.fileAudition,job->input,job->output);
@@ -216,7 +220,8 @@ private:
         juce::Component::SafePointer<AudioWorkspace> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
             [safe](const juce::FileChooser& c){
-                if(!safe)return; const auto f=c.getResult();
+                if(!safe)return;
+                const auto f=c.getResult();
                 if(f.existsAsFile())safe->setSource(f);
                 juce::MessageManager::callAsync([safe]{if(safe)safe->chooser.reset();});
             });
@@ -240,7 +245,8 @@ private:
         juce::Component::SafePointer<AudioWorkspace> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
             [safe](const juce::FileChooser& c){
-                if(!safe)return; auto dest=c.getResult();
+                if(!safe)return;
+                auto dest=c.getResult();
                 if(dest!=juce::File{}&&safe->ready()&&!safe->stale()&&!safe->busy()){
                     dest=dest.withFileExtension(".wav");
                     safe->exportJob=std::make_unique<WorkspaceExport>(safe->job->output,dest);
@@ -267,7 +273,8 @@ private:
         render.setEnabled(!busy()&&source.existsAsFile()); cancel.setEnabled(busy());
         save.setEnabled(!busy()&&ready()&&!stale()); drag.setEnabled(!busy()&&ready()&&!stale());
         const bool previewReady=fileMode&&canPreview();
-        if(!previewReady)processor.fileAudition.pause();
+        if(!previewReady||processor.fileAudition.rate()!=processor.auditionHostRate.load(std::memory_order_acquire))
+            processor.fileAudition.pause();
         play.setEnabled(previewReady); stop.setEnabled(previewReady); loop.setEnabled(previewReady);
         ab.setEnabled(previewReady); seek.setEnabled(previewReady);
         play.setButtonText(processor.fileAudition.isPlaying()?"Pause":"Play");
@@ -289,7 +296,7 @@ private:
         const int count=fileMode?(ready()?WorkspaceRender::bins:0):static_cast<int>(live.size());
         for(int i=0;i<count;++i){
             float lo,hi;
-            if(fileMode){const auto& b=out?job->processed[i]:job->original[i];lo=b.lo;hi=b.hi;}
+            if(fileMode){const auto ix=static_cast<std::size_t>(i);const auto& b=out?job->processed[ix]:job->original[ix];lo=b.lo;hi=b.hi;}
             else {const auto& b=live[static_cast<size_t>(i)];lo=out?b.outputMin:b.inputMin;hi=out?b.outputMax:b.inputMax;}
             const float x=plot.getX()+plot.getWidth()*static_cast<float>(i+(fileMode?0:512-count))/512.0f;
             g.drawVerticalLine(juce::roundToInt(x),mid-hi*amp,mid-lo*amp);
