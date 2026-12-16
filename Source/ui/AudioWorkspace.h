@@ -75,6 +75,17 @@ public:
         if(!job||!job->waitForThreadToExit(15000))return false;
         timerCallback(); return ready();
     }
+    bool validateFileWaveCacheForScreenshot()
+    {
+        if(!fileMode||!viewReady)return false;
+        fileWaveValid.fill(false);
+        const auto before=filePathBuilds;
+        const auto first=createComponentSnapshot(getLocalBounds(),true,1.0f);
+        if(!first.isValid()||filePathBuilds!=before+2)return false;
+        const auto warm=filePathBuilds;
+        const auto second=createComponentSnapshot(getLocalBounds(),true,1.0f);
+        return second.isValid()&&filePathBuilds==warm;
+    }
     ~AudioWorkspace() override
     {
         stopTimer(); processor.waveformMonitor.enable(false);
@@ -124,11 +135,11 @@ public:
         else if (renderBusy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
         else if (exportBusy()) label="Saving WAV  "+juce::String(exportJob->progress.load()*100.0f,0)+"%";
         else if (job && job->error.isNotEmpty()) label=job->error;
-        else if (ready()) {
-            label=stale()?"Settings or source changed — render again":("Preview ready: "+source.getFileName());
+        else if (viewReady) {
+            label=viewStale?"Settings or source changed — render again":("Preview ready: "+source.getFileName());
             if(exportJob&&exportJob->done.load(std::memory_order_acquire))
                 label=exportJob->error.isEmpty()?("Saved: "+exportJob->output.getFileName()):exportJob->error;
-            if(!stale()&&!canPreview())label+="  /  audition requires an active supported host rate";
+            if(!viewStale&&!viewPreview)label+="  /  audition requires an active supported host rate";
             else if(auditionWorker&&auditionWorker->failed.load(std::memory_order_acquire))label+="  /  audition decode failed";
             else if(processor.fileAudition.isPlaying())label+="  /  audition via DAW output";
         }
@@ -138,9 +149,7 @@ public:
         float scale=1.0f;
         if (!fileMode) for (const auto& b:live)
             scale=std::max({scale,std::abs(b.inputMin),std::abs(b.inputMax),std::abs(b.outputMin),std::abs(b.outputMax)});
-        else if (ready()) for (std::size_t i=0;i<job->original.size();++i)
-            scale=std::max({scale,std::abs(job->original[i].lo),std::abs(job->original[i].hi),
-                std::abs(job->processed[i].lo),std::abs(job->processed[i].hi)});
+        else if (viewReady) scale=fileScale;
         drawWave(g,first,"INPUT",false,scale);
         drawWave(g,area,"PROCESSED",true,scale);
     }
@@ -174,7 +183,34 @@ private:
     std::unique_ptr<WorkspaceExport> exportJob;
     juce::File source;
     bool fileMode=false;
+    // Message-thread view cache. Completed render envelopes are immutable;
+    // drawing must not repeatedly stat audio files or rebuild static paths.
+    bool viewReady=false,viewStale=true,viewPreview=false;
+    float fileScale=1.0f;
+    std::array<juce::Path,2> fileWavePaths;
+    std::array<juce::Rectangle<float>,2> fileWavePlots{};
+    std::array<bool,2> fileWaveValid{};
+    std::uint64_t filePathBuilds=0;
     std::deque<WaveformMonitor::Envelope> live;
+    void invalidateFileView() noexcept
+    {
+        viewReady=false; viewStale=true; viewPreview=false;
+        fileScale=1.0f; fileWaveValid.fill(false);
+    }
+    void refreshFileView()
+    {
+        const bool nowReady=ready();
+        if(nowReady&&!viewReady){
+            fileScale=1.0f;
+            for(std::size_t i=0;i<job->original.size();++i)
+                fileScale=std::max({fileScale,std::abs(job->original[i].lo),std::abs(job->original[i].hi),
+                    std::abs(job->processed[i].lo),std::abs(job->processed[i].hi)});
+            fileWaveValid.fill(false);
+        }
+        viewReady=nowReady;
+        viewStale=!viewReady||stale();
+        viewPreview=viewReady&&!viewStale&&hasPreviewRate();
+    }
     bool renderBusy() const { return job&&!job->done.load(std::memory_order_acquire); }
     bool exportBusy() const { return exportJob&&!exportJob->done.load(std::memory_order_acquire); }
     bool busy() const { return renderBusy()||exportBusy(); }
@@ -200,12 +236,13 @@ private:
         monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
         repaint();
     }
-    bool canPreview() const
+    bool hasPreviewRate() const
     {
-        return ready()&&!stale()&&PreviewResampler::outputLength(job->lengthFrames,
+        return PreviewResampler::outputLength(job->lengthFrames,
             static_cast<std::uint32_t>(juce::roundToInt(job->sampleRate)),
             processor.auditionHostRate.load(std::memory_order_acquire))>0;
     }
+    bool canPreview() const { return ready()&&!stale()&&hasPreviewRate(); }
     bool prepareAudition()
     {
         if(!canPreview())return false;
@@ -228,7 +265,7 @@ private:
         processor.fileAudition.configure(0,0);
     }
     void setSource(juce::File f) {
-        if(!busy()&&f.existsAsFile()){closeAudition();exportJob.reset();job.reset();source=std::move(f);repaint();}
+        if(!busy()&&f.existsAsFile()){invalidateFileView();closeAudition();exportJob.reset();job.reset();source=std::move(f);repaint();}
     }
     void chooseInput()
     {
@@ -246,7 +283,7 @@ private:
     void startRender()
     {
         if(busy()||chooser||!source.existsAsFile())return;
-        closeAudition(); exportJob.reset(); job.reset();
+        invalidateFileView(); closeAudition(); exportJob.reset(); job.reset();
         const auto root=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("Skell Audio").getChildFile("Separator").getChildFile("Rendered");
         const auto path=root.getChildFile(juce::Uuid().toString()).getChildFile(
@@ -286,10 +323,13 @@ private:
                 live.push_back(b); if(live.size()>512)live.pop_front();
             }
         }
-        browse.setEnabled(!busy()); target.setEnabled(!busy());
-        render.setEnabled(!busy()&&source.existsAsFile()); cancel.setEnabled(busy());
-        save.setEnabled(!busy()&&ready()&&!stale()); drag.setEnabled(!busy()&&ready()&&!stale());
-        const bool previewReady=fileMode&&canPreview();
+        const bool working=busy();
+        if(fileMode)refreshFileView();
+        browse.setEnabled(!working); target.setEnabled(!working);
+        render.setEnabled(fileMode&&!working&&source.existsAsFile()); cancel.setEnabled(working);
+        save.setEnabled(fileMode&&!working&&viewReady&&!viewStale);
+        drag.setEnabled(fileMode&&!working&&viewReady&&!viewStale);
+        const bool previewReady=fileMode&&viewPreview;
         if(!previewReady||processor.fileAudition.rate()!=processor.auditionHostRate.load(std::memory_order_acquire))
             processor.fileAudition.pause();
         play.setEnabled(previewReady); stop.setEnabled(previewReady); loop.setEnabled(previewReady);
@@ -310,7 +350,7 @@ private:
         auto plot=r.reduced(8,5).toFloat(); const float mid=plot.getCentreY(),amp=plot.getHeight()*0.47f/scale;
         g.setColour(Theme::textDim.withAlpha(0.25f));g.drawHorizontalLine(juce::roundToInt(mid),plot.getX(),plot.getRight());
         g.setColour(out?juce::Colour(0xff52b3c1):juce::Colour(0xff9698a0));
-        const int count=fileMode?(ready()?WorkspaceRender::bins:0):static_cast<int>(live.size());
+        const int count=fileMode?(viewReady?WorkspaceRender::bins:0):static_cast<int>(live.size());
         auto point=[&](int i,bool high){
             float lo,hi;
             if(fileMode){const auto ix=static_cast<std::size_t>(i);const auto& b=out?job->processed[ix]:job->original[ix];lo=b.lo;hi=b.hi;}
@@ -319,12 +359,21 @@ private:
             return juce::Point<float>{x,mid-(high?hi:lo)*amp};
         };
         if(count>1){
-            juce::Path wave; wave.startNewSubPath(point(0,true));
-            for(int i=1;i<count;++i)wave.lineTo(point(i,true));
-            for(int i=count-1;i>=0;--i)wave.lineTo(point(i,false));
-            wave.closeSubPath(); g.fillPath(wave);
+            auto makePath=[&](juce::Path& wave){
+                wave.clear(); wave.startNewSubPath(point(0,true));
+                for(int i=1;i<count;++i)wave.lineTo(point(i,true));
+                for(int i=count-1;i>=0;--i)wave.lineTo(point(i,false));
+                wave.closeSubPath();
+            };
+            if(fileMode){
+                const std::size_t ix=out?1u:0u;
+                if(!fileWaveValid[ix]||fileWavePlots[ix]!=plot){
+                    makePath(fileWavePaths[ix]); fileWavePlots[ix]=plot; fileWaveValid[ix]=true; ++filePathBuilds;
+                }
+                g.fillPath(fileWavePaths[ix]);
+            }else{juce::Path wave;makePath(wave);g.fillPath(wave);}
         }
-        if(fileMode&&ready()){
+        if(fileMode&&viewReady){
             g.setColour(Theme::textDim);g.setFont(Theme::mono(11.0f));
             g.drawText(juce::String(static_cast<double>(job->lengthFrames)/job->sampleRate,2)+" s",label.reduced(8,0),juce::Justification::centredRight);
             const auto length=processor.fileAudition.duration();

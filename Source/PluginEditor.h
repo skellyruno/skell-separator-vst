@@ -22,6 +22,7 @@ public:
     void showWorkspaceForScreenshot(bool fileView) { showWorkspace(); workspace->selectViewForScreenshot(fileView); }
     void refreshWorkspaceForScreenshot() { if(workspace) workspace->refreshForScreenshot(); }
     bool renderWorkspaceForScreenshot(const juce::File& input) { showWorkspace(); return workspace->renderFileForScreenshot(input); }
+    bool validateWorkspaceCacheForScreenshot() { return workspace&&workspace->validateFileWaveCacheForScreenshot(); }
     bool replayTourForScreenshot() { showGuidedTour(false); return guidedTour.isShowing(); }
 private:
     void timerCallback() override;

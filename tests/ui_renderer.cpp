@@ -64,7 +64,11 @@ int main(int argc, char** argv) {
             setParameter(processor.apvts, "voiceSolo", scene.mode == 2 ? 1.0f : 0.0f);
             setParameter(processor.apvts, "engineMode", scene.mode == 3 ? 1.0f : 0.0f);
             if (scene.mode == 6 || scene.mode == 7) editor.showWorkspaceForScreenshot(scene.mode == 7);
-            if(scene.mode==8&&!editor.renderWorkspaceForScreenshot(fixture)){std::fprintf(stderr,"Workspace fixture render failed\n");++failures;}
+            if(scene.mode==8){
+                if(!editor.renderWorkspaceForScreenshot(fixture)||!editor.validateWorkspaceCacheForScreenshot()){
+                    std::fprintf(stderr,"Workspace fixture render or static waveform cache failed\n");++failures;
+                }else std::printf("Static waveform cache: two paths built once, then reused\n");
+            }
             if (scene.mode == 5 || scene.mode == 6) {
                 juce::AudioBuffer<float> samples(2,256);
                 juce::MidiBuffer midi;
