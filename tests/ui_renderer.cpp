@@ -36,7 +36,10 @@ int main(int argc, char** argv) {
             {"standard-classical", 1047, 597, 0, 0, false},
             {"large-classical", 1571, 896, 0, 0, false},
             {"compact-guided-tour", 785, 448, 0, 4, false},
-            {"large-guided-tour", 1571, 896, 0, 4, false}
+            {"large-guided-tour", 1571, 896, 0, 4, false},
+            {"standard-active", 1047, 597, 0, 5, false},
+            {"standard-workspace-monitor", 1047, 597, 0, 6, false},
+            {"compact-workspace-file", 785, 448, 0, 7, false}
         };
         options.configure = [&](const skellcore::ui::headless::Scene& scene) {
             editor.dismissTourForScreenshot();
@@ -44,6 +47,18 @@ int main(int argc, char** argv) {
             setParameter(processor.apvts, "bypass", scene.mode == 1 ? 1.0f : 0.0f);
             setParameter(processor.apvts, "voiceSolo", scene.mode == 2 ? 1.0f : 0.0f);
             setParameter(processor.apvts, "engineMode", scene.mode == 3 ? 1.0f : 0.0f);
+            if (scene.mode == 6 || scene.mode == 7) editor.showWorkspaceForScreenshot(scene.mode == 7);
+            if (scene.mode == 5 || scene.mode == 6) {
+                juce::AudioBuffer<float> samples(2,256);
+                juce::MidiBuffer midi;
+                for(int block=0;block<80;++block) {
+                    for(int ch=0;ch<2;++ch) for(int i=0;i<256;++i)
+                        samples.setSample(ch,i,0.25f*std::sin(0.057595865f*static_cast<float>(block*256+i)));
+                    processor.processBlock(samples,midi);
+                    editor.refreshForScreenshot();
+                }
+                editor.refreshWorkspaceForScreenshot();
+            }
             // Update the actual editor state synchronously on the JUCE GUI
             // thread. Modal message-pumping APIs are unavailable to plugins.
             editor.refreshForScreenshot();
@@ -75,7 +90,10 @@ int main(int argc, char** argv) {
             {"compact-classical", "compact-voice-solo"},
             {"compact-classical", "compact-neural"},
             {"compact-classical", "compact-guided-tour"},
-            {"large-classical", "large-guided-tour"}
+            {"large-classical", "large-guided-tour"},
+            {"standard-classical", "standard-active"},
+            {"standard-classical", "standard-workspace-monitor"},
+            {"compact-classical", "compact-workspace-file"}
         };
         const auto result = skellcore::ui::headless::render(editor, output, options);
         for (const auto& error : result.errors) {

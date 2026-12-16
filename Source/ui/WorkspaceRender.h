@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <exception>
+#include <filesystem>
 
 // One independent shipping DSP instance per file job; no host audio mutation.
 // Worker owns all decoding, rendering, temporary-file IO and finalization.
@@ -108,8 +110,21 @@ private:
         if (!writer->flush()) { error="WAV flush failed."; return; }
         writer.reset();
         if (threadShouldExit()) { error="Cancelled."; return; }
-        if (output.exists() || !temporary.overwriteTargetFileWithTemporary())
-        { error="Could not finalize the new WAV; no existing file was intentionally replaced."; return; }
+        // A same-directory hard link publishes the fully closed temporary WAV
+        // atomically without replacing a destination created by another process.
+        // Fail closed on filesystems without hard-link support.
+        std::error_code publishError;
+#if JUCE_WINDOWS
+        std::filesystem::create_hard_link(
+            std::filesystem::path(temporary.getFile().getFullPathName().toWideCharPointer()),
+            std::filesystem::path(output.getFullPathName().toWideCharPointer()),publishError);
+#else
+        std::filesystem::create_hard_link(
+            std::filesystem::u8path(temporary.getFile().getFullPathName().toStdString()),
+            std::filesystem::u8path(output.getFullPathName().toStdString()),publishError);
+#endif
+        if (publishError)
+        { error="Could not publish a new WAV. Choose a new path on an NTFS or other hard-link capable volume."; return; }
         progress.store(1.0f,std::memory_order_relaxed);
     }
 };

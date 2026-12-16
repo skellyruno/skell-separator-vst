@@ -105,10 +105,10 @@ void HeaderBar::paint(juce::Graphics& g)
     const auto colour = overloadVisible ? juce::Colour(0xffef6b69)
         : bypassActive ? Theme::textDim : processingActive ? juce::Colour(0xff78c9a2) : Theme::textDim;
     g.setColour(colour.withAlpha(overloadVisible || processingActive ? 0.95f : 0.5f));
-    g.fillEllipse(940.0f, 47.0f, 7.0f, 7.0f);
-    g.setFont(Theme::mono(8.5f));
+    g.fillEllipse(937.0f, 49.0f, 10.0f, 10.0f);
+    g.setFont(Theme::mono(11.8f));
     g.drawText(overloadVisible ? "OVERLOAD" : bypassActive ? "BYPASSED" : processingActive ? "ACTIVE" : "IDLE",
-               916, 57, 55, 14, juce::Justification::centred, false);
+               815, 82, 152, 17, juce::Justification::centredRight, false);
 }
 
 void HeaderBar::resized()

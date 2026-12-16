@@ -18,7 +18,9 @@ public:
     // Reuse the actual editor timer update during headless screenshot tests.
     // No fake controls, message-loop blocking, or DSP processing required.
     void refreshForScreenshot() { timerCallback(); }
-    void dismissTourForScreenshot() { guidedTour.dismiss(); }
+    void dismissTourForScreenshot() { guidedTour.dismiss(); if(workspace) workspace->setVisible(false); }
+    void showWorkspaceForScreenshot(bool fileView) { showWorkspace(); workspace->selectViewForScreenshot(fileView); }
+    void refreshWorkspaceForScreenshot() { if(workspace) workspace->refreshForScreenshot(); }
     bool replayTourForScreenshot() { showGuidedTour(false); return guidedTour.isShowing(); }
 private:
     void timerCallback() override;

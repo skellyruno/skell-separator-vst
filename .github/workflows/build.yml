@@ -11,10 +11,33 @@ concurrency:
 
 jobs:
   build:
+    # The private dependency token must never be exposed to fork PR code.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check private SkellCore read access is configured
+        shell: bash
+        env:
+          SKELL_CORE_READ_TOKEN: ${{ secrets.SKELL_CORE_READ_TOKEN }}
+        run: |
+          if [ -z "$SKELL_CORE_READ_TOKEN" ]; then
+            echo "::error::Configure the repository Actions secret SKELL_CORE_READ_TOKEN with read-only contents access to skellyruno/skellcore-vst-template."
+            exit 1
+          fi
+      - name: Checkout pinned private SkellCore dependency
+        uses: actions/checkout@v4
+        with:
+          repository: skellyruno/skellcore-vst-template
+          ref: eb56702153c4373799a4e8e2663e0f158c0115a6
+          path: _skellcore
+          token: ${{ secrets.SKELL_CORE_READ_TOKEN }}
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -22,7 +45,7 @@ jobs:
       - name: Test release package verifier
         run: python -m unittest discover -s tests -p "test_vst3_package.py" -v
       - name: Configure
-        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_STEREO_EVIDENCE=${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'ON' || 'OFF' }}
+        run: cmake -S . -B build -A x64 -DSKELL_CORE_SOURCE_DIR="$env:GITHUB_WORKSPACE/_skellcore" -DSKELL_ENABLE_STEREO_EVIDENCE=${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-stereo-evidence-r8' && 'ON' || 'OFF' }}
       - name: Build Release VST3
         run: cmake --build build --config Release --parallel 2
       - name: Verify and stage one Windows VST3 bundle

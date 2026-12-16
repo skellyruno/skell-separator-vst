@@ -11,7 +11,8 @@ public:
     AudioWorkspace(SkellSeparatorAudioProcessor& p, EditHistory& h, std::function<void()> close)
         : processor(p),history(h),onClose(std::move(close))
     {
-        for(auto* b:{&monitor,&file,&browse,&render,&cancel,&drag,&back}) addAndMakeVisible(*b);
+        for(juce::Component* b:std::array<juce::Component*,7>{&monitor,&file,&browse,&render,&cancel,&drag,&back})
+            addAndMakeVisible(*b);
         addAndMakeVisible(target);
         target.addItem("Current mix",1); target.addItem("Ambience",2);
         target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
@@ -20,7 +21,8 @@ public:
         browse.onClick=[this]{chooseInput();};
         render.onClick=[this]{chooseOutput();};
         cancel.onClick=[this]{if(job)job->signalThreadShouldExit();};
-        drag.onClick=[this]{
+        drag.setTooltip("Drag the saved WAV into the DAW. The exported file is never deleted by Separator.");
+        drag.onDrag=[this]{
             if (ready() && !stale()) juce::DragAndDropContainer::performExternalDragDropOfFiles(
                 juce::StringArray{job->output.getFullPathName()},false,&drag);
         };
@@ -28,6 +30,8 @@ public:
         setFileMode(false);
         startTimerHz(20);
     }
+    void selectViewForScreenshot(bool useFile) { setFileMode(useFile); timerCallback(); }
+    void refreshForScreenshot() { timerCallback(); }
     ~AudioWorkspace() override
     {
         stopTimer(); processor.waveformMonitor.enable(false);
@@ -83,8 +87,21 @@ public:
 private:
     SkellSeparatorAudioProcessor& processor; EditHistory& history;
     std::function<void()> onClose;
+    class DragButton final : public juce::TextButton {
+    public:
+        DragButton() : juce::TextButton("Drag WAV") {}
+        std::function<void()> onDrag;
+        void mouseDown(const juce::MouseEvent& e) override { started=false; juce::TextButton::mouseDown(e); }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (!started && isEnabled() && e.getDistanceFromDragStart()>=5) {
+                started=true; if(onDrag)onDrag();
+            }
+        }
+    private: bool started=false;
+    };
     juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render / Save"},
-        cancel{"Cancel"}, drag{"Drag WAV"}, back{"Back"};
+        cancel{"Cancel"}, back{"Back"};
+    DragButton drag;
     juce::ComboBox target;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<WorkspaceRender> job;
