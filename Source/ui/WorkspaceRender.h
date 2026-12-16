@@ -7,6 +7,23 @@
 #include <exception>
 #include <filesystem>
 
+// Publish a complete file in the destination directory, without overwriting
+// an existing file or racing another writer. Unsupported volumes fail closed.
+inline bool publishWorkspaceWav(const juce::File& temporary,const juce::File& output)
+{
+    std::error_code ec;
+#if JUCE_WINDOWS
+    std::filesystem::create_hard_link(
+        std::filesystem::path(temporary.getFullPathName().toWideCharPointer()),
+        std::filesystem::path(output.getFullPathName().toWideCharPointer()),ec);
+#else
+    std::filesystem::create_hard_link(
+        std::filesystem::u8path(temporary.getFullPathName().toStdString()),
+        std::filesystem::u8path(output.getFullPathName().toStdString()),ec);
+#endif
+    return !ec;
+}
+
 // One independent shipping DSP instance per file job; no host audio mutation.
 // Worker owns all decoding, rendering, temporary-file IO and finalization.
 class WorkspaceRender final : public juce::Thread
@@ -20,7 +37,14 @@ public:
     WorkspaceRender(juce::File source,juce::File destination,EditHistory::Transaction settings,int target)
         : juce::Thread("Separator file render"), input(std::move(source)), output(std::move(destination)),
           snapshot(std::move(settings)), stem(target) {}
-    ~WorkspaceRender() override { signalThreadShouldExit(); waitForThreadToExit(-1); }
+    ~WorkspaceRender() override
+    {
+        signalThreadShouldExit(); waitForThreadToExit(-1);
+        // Only the unique directory this job created may be removed. Dragged
+        // audio can be referenced directly by the DAW and is retained.
+        if(ownsDirectory&&!retained) { output.deleteFile(); output.getParentDirectory().deleteFile(); }
+    }
+    void retainForDAW() noexcept { retained=true; }
     const juce::File input,output;
     const EditHistory::Transaction snapshot;
     const int stem; // 0 = current mix, 1..3 = isolated stem at its selected gain
@@ -40,9 +64,20 @@ public:
         done.store(true,std::memory_order_release);
     }
 private:
+    bool ownsDirectory=false,retained=false;
     void render()
     {
-        if (input==output || output.exists()) { error="Choose a new WAV path; existing files are protected."; return; }
+        if (input==output || output.exists()) { error="Cache path already exists."; return; }
+        const auto folder=output.getParentDirectory();
+        if(folder.exists()||folder.createDirectory().failed())
+        {error="Cannot create unique local render directory.";return;}
+        ownsDirectory=true;
+#if ! JUCE_WINDOWS
+        std::error_code permissionsError;
+        std::filesystem::permissions(std::filesystem::u8path(folder.getFullPathName().toStdString()),
+            std::filesystem::perms::owner_all,std::filesystem::perm_options::replace,permissionsError);
+        if(permissionsError){error="Cannot protect the local render directory.";return;}
+#endif
         sourceBytes=input.getSize(); sourceModified=input.getLastModificationTime();
         juce::AudioFormatManager formats; formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(input));
@@ -118,21 +153,8 @@ private:
         if (threadShouldExit()) { error="Cancelled."; return; }
         if(input.getSize()!=sourceBytes||input.getLastModificationTime()!=sourceModified)
         {error="Source file changed during render.";return;}
-        // A same-directory hard link publishes the fully closed temporary WAV
-        // atomically without replacing a destination created by another process.
-        // Fail closed on filesystems without hard-link support.
-        std::error_code publishError;
-#if JUCE_WINDOWS
-        std::filesystem::create_hard_link(
-            std::filesystem::path(temporary.getFile().getFullPathName().toWideCharPointer()),
-            std::filesystem::path(output.getFullPathName().toWideCharPointer()),publishError);
-#else
-        std::filesystem::create_hard_link(
-            std::filesystem::u8path(temporary.getFile().getFullPathName().toStdString()),
-            std::filesystem::u8path(output.getFullPathName().toStdString()),publishError);
-#endif
-        if (publishError)
-        { error="Could not publish a new WAV. Choose a new path on an NTFS or other hard-link capable volume."; return; }
+        if(!publishWorkspaceWav(temporary.getFile(),output))
+        {error="Could not publish the local preview WAV.";return;}
         progress.store(1.0f,std::memory_order_relaxed);
     }
 };

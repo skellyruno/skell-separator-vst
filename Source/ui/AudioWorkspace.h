@@ -1,5 +1,6 @@
 #pragma once
 #include "WorkspaceRender.h"
+#include "WorkspaceExport.h"
 #include "FileAuditionWorker.h"
 #include "Theme.h"
 #include <deque>
@@ -12,7 +13,7 @@ public:
     AudioWorkspace(SkellSeparatorAudioProcessor& p, EditHistory& h, std::function<void()> close)
         : processor(p),history(h),onClose(std::move(close))
     {
-        for(juce::Component* b:std::array<juce::Component*,7>{&monitor,&file,&browse,&render,&cancel,&drag,&back})
+        for(juce::Component* b:std::array<juce::Component*,8>{&monitor,&file,&browse,&render,&save,&cancel,&drag,&back})
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})addAndMakeVisible(*c);
@@ -38,12 +39,21 @@ public:
         monitor.onClick=[this]{setFileMode(false);};
         file.onClick=[this]{setFileMode(true);};
         browse.onClick=[this]{chooseInput();};
-        render.onClick=[this]{chooseOutput();};
-        cancel.onClick=[this]{if(job)job->signalThreadShouldExit();};
-        drag.setTooltip("Drag the saved WAV into the DAW. The exported file is never deleted by Separator.");
+        render.onClick=[this]{startRender();};
+        save.onClick=[this]{chooseOutput();};
+        cancel.onClick=[this]{
+            if(renderBusy())job->signalThreadShouldExit();
+            if(exportBusy())exportJob->signalThreadShouldExit();
+        };
+        drag.setTooltip("Drag the rendered WAV into the DAW. Dragged files are retained locally.");
         drag.onDrag=[this]{
-            if (ready() && !stale()) juce::DragAndDropContainer::performExternalDragDropOfFiles(
-                juce::StringArray{job->output.getFullPathName()},false,&drag);
+            if(!ready()||stale()||busy())return;
+            juce::File path=job->output;
+            if(exportJob&&exportJob->done.load(std::memory_order_acquire)&&
+               exportJob->error.isEmpty()&&exportJob->output.existsAsFile())path=exportJob->output;
+            else job->retainForDAW();
+            juce::DragAndDropContainer::performExternalDragDropOfFiles(
+                juce::StringArray{path.getFullPathName()},false,&drag);
         };
         back.onClick=[this]{onClose();};
         setFileMode(false);
@@ -54,7 +64,7 @@ public:
     ~AudioWorkspace() override
     {
         stopTimer(); processor.waveformMonitor.enable(false);
-        closeAudition(); chooser.reset(); job.reset();
+        closeAudition(); chooser.reset(); exportJob.reset(); job.reset();
     }
     void visibilityChanged() override
     {
@@ -70,11 +80,12 @@ public:
         back.setBounds(top.removeFromRight(82));
         area.removeFromTop(8);
         auto bottom=area.removeFromBottom(35);
-        browse.setBounds(bottom.removeFromLeft(104)); bottom.removeFromLeft(6);
+        browse.setBounds(bottom.removeFromLeft(88)); bottom.removeFromLeft(6);
         target.setBounds(bottom.removeFromLeft(120)); bottom.removeFromLeft(6);
-        render.setBounds(bottom.removeFromLeft(115)); bottom.removeFromLeft(6);
+        render.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
+        save.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
         cancel.setBounds(bottom.removeFromLeft(74));
-        drag.setBounds(bottom.removeFromRight(125));
+        drag.setBounds(bottom.removeFromRight(105));
         area.removeFromBottom(5);
         auto transport=area.removeFromBottom(35);
         play.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
@@ -93,10 +104,13 @@ public:
         juce::String label;
         if (!fileMode) label="LIVE MONITOR  /  latency-aligned stereo envelope";
         else if (source==juce::File{}) label="Drop a mono/stereo audio file here, or choose Browse.";
-        else if (busy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
+        else if (renderBusy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
+        else if (exportBusy()) label="Saving WAV  "+juce::String(exportJob->progress.load()*100.0f,0)+"%";
         else if (job && job->error.isNotEmpty()) label=job->error;
         else if (ready()) {
-            label=stale()?"Settings changed — render again":("Saved: "+job->output.getFileName());
+            label=stale()?"Settings or source changed — render again":("Preview ready: "+source.getFileName());
+            if(exportJob&&exportJob->done.load(std::memory_order_acquire))
+                label=exportJob->error.isEmpty()?("Saved: "+exportJob->output.getFileName()):exportJob->error;
             if(!stale()&&!canPreview())label+="  /  audition requires matching DAW sample rate";
             else if(auditionWorker&&auditionWorker->failed.load(std::memory_order_acquire))label+="  /  audition decode failed";
             else if(processor.fileAudition.isPlaying())label+="  /  audition via DAW output";
@@ -131,8 +145,8 @@ private:
         }
     private: bool started=false;
     };
-    juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render / Save"},
-        cancel{"Cancel"}, back{"Back"};
+    juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render"},
+        save{"Save WAV"}, cancel{"Cancel"}, back{"Back"};
     DragButton drag;
     juce::TextButton play{"Play"},stop{"Stop"},loop{"Loop"},ab{"Processed"};
     juce::Slider seek;
@@ -140,14 +154,19 @@ private:
     juce::ComboBox target;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<WorkspaceRender> job;
+    std::unique_ptr<WorkspaceExport> exportJob;
     juce::File source;
     bool fileMode=false;
     std::deque<WaveformMonitor::Envelope> live;
-    bool busy() const { return job&&!job->done.load(std::memory_order_acquire); }
+    bool renderBusy() const { return job&&!job->done.load(std::memory_order_acquire); }
+    bool exportBusy() const { return exportJob&&!exportJob->done.load(std::memory_order_acquire); }
+    bool busy() const { return renderBusy()||exportBusy(); }
     bool ready() const { return job&&job->done.load(std::memory_order_acquire)&&job->error.isEmpty()&&job->output.existsAsFile(); }
     bool stale() const
     {
-        if(!job||job->input!=source||job->stem!=target.getSelectedId()-1) return true;
+        if(!job||job->input!=source||job->stem!=target.getSelectedId()-1||
+           !job->done.load(std::memory_order_acquire)||job->input.getSize()!=job->sourceBytes||
+           job->input.getLastModificationTime()!=job->sourceModified) return true;
         for(const auto& c:job->snapshot)
             if(auto* p=processor.apvts.getParameter(c.id); !p||std::abs(p->getValue()-c.before)>1.0e-6f) return true;
         return false;
@@ -158,7 +177,8 @@ private:
         if(!v)processor.fileAudition.pause();
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})c->setVisible(v);
         for(auto* c:{static_cast<juce::Component*>(&browse),static_cast<juce::Component*>(&target),
-                    static_cast<juce::Component*>(&render),static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
+                    static_cast<juce::Component*>(&render),static_cast<juce::Component*>(&save),
+                    static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
             c->setVisible(v);
         monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
         repaint();
@@ -186,7 +206,9 @@ private:
         auditionWorker.reset();
         processor.fileAudition.configure(0,0);
     }
-    void setSource(juce::File f) { if(!busy()&&f.existsAsFile()){closeAudition();job.reset();source=std::move(f);repaint();} }
+    void setSource(juce::File f) {
+        if(!busy()&&f.existsAsFile()){closeAudition();exportJob.reset();job.reset();source=std::move(f);repaint();}
+    }
     void chooseInput()
     {
         if(busy()||chooser)return;
@@ -199,20 +221,33 @@ private:
                 juce::MessageManager::callAsync([safe]{if(safe)safe->chooser.reset();});
             });
     }
-    void chooseOutput()
+    void startRender()
     {
         if(busy()||chooser||!source.existsAsFile())return;
+        closeAudition(); exportJob.reset(); job.reset();
+        const auto root=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Skell Audio").getChildFile("Separator").getChildFile("Rendered");
+        const auto path=root.getChildFile(juce::Uuid().toString()).getChildFile(
+            source.getFileNameWithoutExtension()+"-skell.wav");
+        job=std::make_unique<WorkspaceRender>(source,path,history.snapshot(),target.getSelectedId()-1);
+        if(!job->startThread()){job->error="Unable to start render worker.";job->done.store(true,std::memory_order_release);}
+    }
+    void chooseOutput()
+    {
+        if(busy()||chooser||!ready()||stale())return;
         chooser=std::make_unique<juce::FileChooser>("Save new 32-bit float WAV",
             source.getSiblingFile(source.getFileNameWithoutExtension()+"-skell.wav"),"*.wav");
         juce::Component::SafePointer<AudioWorkspace> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
             [safe](const juce::FileChooser& c){
                 if(!safe)return; auto dest=c.getResult();
-                if(dest!=juce::File{}){
+                if(dest!=juce::File{}&&safe->ready()&&!safe->stale()&&!safe->busy()){
                     dest=dest.withFileExtension(".wav");
-                    safe->closeAudition();
-                    safe->job=std::make_unique<WorkspaceRender>(safe->source,dest,safe->history.snapshot(),safe->target.getSelectedId()-1);
-                    if(!safe->job->startThread()){safe->job->error="Unable to start render worker.";safe->job->done.store(true,std::memory_order_release);}
+                    safe->exportJob=std::make_unique<WorkspaceExport>(safe->job->output,dest);
+                    if(!safe->exportJob->startThread()){
+                        safe->exportJob->error="Unable to start export worker.";
+                        safe->exportJob->done.store(true,std::memory_order_release);
+                    }
                 }
                 juce::MessageManager::callAsync([safe]{if(safe)safe->chooser.reset();});
             });
@@ -230,7 +265,7 @@ private:
         }
         browse.setEnabled(!busy()); target.setEnabled(!busy());
         render.setEnabled(!busy()&&source.existsAsFile()); cancel.setEnabled(busy());
-        drag.setEnabled(ready()&&!stale());
+        save.setEnabled(!busy()&&ready()&&!stale()); drag.setEnabled(!busy()&&ready()&&!stale());
         const bool previewReady=fileMode&&canPreview();
         if(!previewReady)processor.fileAudition.pause();
         play.setEnabled(previewReady); stop.setEnabled(previewReady); loop.setEnabled(previewReady);

@@ -14,6 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Compile and run bounded workspace queue contracts
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/waveform_monitor.cpp -o /tmp/skell-monitor
+          /tmp/skell-monitor
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/file_audition_queue.cpp -o /tmp/skell-audition
+          /tmp/skell-audition
       - name: Compile and run fixed-latency + missed-deadline tests
         run: bash tests/run_neural_contract.sh
       - name: Deterministic non-real-time neural inference (offline bounce)
