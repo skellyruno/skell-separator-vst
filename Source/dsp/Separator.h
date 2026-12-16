@@ -30,7 +30,7 @@ public:
 
 private:
     void processFrame(int quality) noexcept;
-    void runInverse(int channel, int stem, int64_t frameStart) noexcept;
+    void runInversePair(int channel, int64_t frameStart) noexcept;
     SpectralAnalyzer& analyzer;
     juce::dsp::FFT fft { 10 };
     std::array<float, fftSize> window {};

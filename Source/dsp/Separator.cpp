@@ -161,32 +161,31 @@ void Separator::processFrame(int quality) noexcept
     }
     analyzer.publish(frame);
 
+    // Two real, Hermitian-masked stems can share one complex inverse FFT.
+    // IFFT(D + iW) = dry + i*wet; no mask, phase or latency changes.
     for (int ch = 0; ch < channels; ++ch)
-        for (int stem = 1; stem <= 2; ++stem)
-            runInverse(ch, stem, frameStart);
+        runInversePair(ch, frameStart);
 }
 
-void Separator::runInverse(int ch, int stem, int64_t frameStart) noexcept
+void Separator::runInversePair(int ch, int64_t frameStart) noexcept
 {
-    const auto& spec = spectrum[static_cast<size_t>(ch)];
+    const auto c = static_cast<size_t>(ch);
+    const auto& spec = spectrum[c];
     for (int k = 0; k < fftSize; ++k)
     {
-        const int mirrored = (k <= fftSize / 2 ? k : fftSize - k);
-        const float mask = stem == 1 ? dryMask[static_cast<size_t>(mirrored)]
-                                     : wetMask[static_cast<size_t>(mirrored)];
-        maskSpectrum[static_cast<size_t>(k)] = spec[static_cast<size_t>(k)] * mask;
+        const auto idx = static_cast<size_t>(k);
+        const auto mirrored = static_cast<size_t>(k <= fftSize / 2 ? k : fftSize - k);
+        const float d = dryMask[mirrored], w = wetMask[mirrored];
+        const float re = spec[idx].real(), im = spec[idx].imag();
+        maskSpectrum[idx] = {re * d - im * w, im * d + re * w};
     }
     fft.perform(maskSpectrum.data(), ifftBuffer.data(), true);
-    auto& ola = stem == 1 ? dryOla[static_cast<size_t>(ch)]
-                          : reverbOla[static_cast<size_t>(ch)];
-    // A zero-padded FFT can synthesize energy at negative input indices.
-    // Never emit it before the declared latency after startup or reset.
     const auto first = static_cast<int>(std::max<int64_t>(0, -frameStart));
     for (int j = first; j < fftSize; ++j)
     {
         const auto destination = static_cast<size_t>((frameStart + j + latency) & (ringSize - 1));
-        // Hann perfect overlap-add at hop N/4 has sum 2 (once primed).
-        ola[destination] += 0.5f * window[static_cast<size_t>(j)]
-                            * ifftBuffer[static_cast<size_t>(j)].real();
+        const float weight = 0.5f * window[static_cast<size_t>(j)];
+        dryOla[c][destination] += weight * ifftBuffer[static_cast<size_t>(j)].real();
+        reverbOla[c][destination] += weight * ifftBuffer[static_cast<size_t>(j)].imag();
     }
 }

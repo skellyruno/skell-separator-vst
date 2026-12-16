@@ -1,0 +1,12 @@
+# R6: packed inverse FFT optimization
+Baseline: de2170e6b3a3d801e8a271b652b262f05de98b9a, R5. Preserve its verified workspace/UI, parameters and model weights.
+Mathematical change: for the same channel spectrum X and real even masks D,W, inverse FFT(XD+iXW) has real and imaginary components equal to the two real inverse outputs. Pack Voice and Reverb synthesis; residual remains complementary. Forward transforms and all mask/analyzer logic unchanged. Six complex FFT calls per stereo analysis frame become four. No extra heap allocation, latency or host-state changes.
+
+Evidence (local, pinned JUCE 8.0.12 complex FFT implementation compiled directly, Release -O3, stereo evidence ON; DSP kernel only, not full plugin/host):
+- Same seed 719, 4 rates (44.1/48/96/192 kHz), 3 quality modes, 2 mono/stereo trajectories, 16,384 frames per case, six stem-channel outputs. 2,359,296 float values compared.
+- Max absolute difference 9.685755e-8; RMS difference 6.894876e-9; signal-to-difference energy ratio 140.62 dB. Not bit-identical; no listening claim.
+- Existing DSP regression and sanitizer-enabled regression passed (portable shim). Direct JUCE FFT comparison independently passed numerically.
+- Four instances, 48 kHz, 256-sample groups, 11,250 groups per run (60 seconds simulated audio), same precomputed input, same compiler and optimization. Baseline mean microseconds: 540.257, 530.094, 557.687. Candidate: 447.065, 442.534, 455.991. Third run of each pinned to CPU 1; earlier pairs unpinned. Mean of means: 542.679 vs 448.530 us, 17.35% lower (~1.21x speedup). Baseline p99: 795.697, 656.738, 890.208 us; candidate p99: 721.896, 670.378, 664.129 us. Baseline deadline misses total 2/33750, candidate 1/33750; shared virtual machine scheduling outliers remain. No proof of zero underruns in Windows.
+- Reproduce via tests/packed_fft_parity.cpp compiled against baseline and candidate Source/dsp/Separator.cpp and SpectralAnalyzer.cpp, pinned JUCE complex FFT/core, compare raw float output. Do not compare different FFT libraries or model configurations. Detailed local logs retained separately.
+- No neural weights or separation masks changed. No independent instrumental/wet-only benchmark available; R5 Live default retained.
+Remaining: native whole-plugin qualification of R6, long-duration physical DAW playback, Windows CI secret SKELL_CORE_READ_TOKEN, FL Studio file drag and final VST3. No new UI capture or Windows build claimed. Do not merge.
