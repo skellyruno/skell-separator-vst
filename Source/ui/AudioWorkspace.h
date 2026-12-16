@@ -1,0 +1,175 @@
+#pragma once
+#include "WorkspaceRender.h"
+#include "Theme.h"
+#include <deque>
+
+// Optional panel. All data comes from real processor samples or completed file jobs.
+class AudioWorkspace final : public juce::Component, public juce::FileDragAndDropTarget,
+                             private juce::Timer
+{
+public:
+    AudioWorkspace(SkellSeparatorAudioProcessor& p, EditHistory& h, std::function<void()> close)
+        : processor(p),history(h),onClose(std::move(close))
+    {
+        for(auto* b:{&monitor,&file,&browse,&render,&cancel,&drag,&back}) addAndMakeVisible(*b);
+        addAndMakeVisible(target);
+        target.addItem("Current mix",1); target.addItem("Ambience",2);
+        target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
+        monitor.onClick=[this]{setFileMode(false);};
+        file.onClick=[this]{setFileMode(true);};
+        browse.onClick=[this]{chooseInput();};
+        render.onClick=[this]{chooseOutput();};
+        cancel.onClick=[this]{if(job)job->signalThreadShouldExit();};
+        drag.onClick=[this]{
+            if (ready() && !stale()) juce::DragAndDropContainer::performExternalDragDropOfFiles(
+                juce::StringArray{job->output.getFullPathName()},false,&drag);
+        };
+        back.onClick=[this]{onClose();};
+        setFileMode(false);
+        startTimerHz(20);
+    }
+    ~AudioWorkspace() override
+    {
+        stopTimer(); processor.waveformMonitor.enable(false);
+        chooser.reset(); job.reset();
+    }
+    void visibilityChanged() override
+    {
+        processor.waveformMonitor.enable(isVisible()&&!fileMode);
+        live.clear();
+    }
+    void resized() override
+    {
+        auto area=getLocalBounds().reduced(16);
+        auto top=area.removeFromTop(34);
+        monitor.setBounds(top.removeFromLeft(92)); file.setBounds(top.removeFromLeft(92));
+        back.setBounds(top.removeFromRight(82));
+        area.removeFromTop(8);
+        auto bottom=area.removeFromBottom(35);
+        browse.setBounds(bottom.removeFromLeft(104)); bottom.removeFromLeft(6);
+        target.setBounds(bottom.removeFromLeft(120)); bottom.removeFromLeft(6);
+        render.setBounds(bottom.removeFromLeft(115)); bottom.removeFromLeft(6);
+        cancel.setBounds(bottom.removeFromLeft(74));
+        drag.setBounds(bottom.removeFromRight(125));
+    }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(Theme::background);
+        auto area=getLocalBounds().reduced(16);
+        area.removeFromTop(45); area.removeFromBottom(44);
+        g.setColour(Theme::text); g.setFont(Theme::mono(13.0f));
+        auto info=area.removeFromTop(30);
+        juce::String label;
+        if (!fileMode) label="LIVE MONITOR  /  latency-aligned stereo envelope";
+        else if (source==juce::File{}) label="Drop a mono/stereo audio file here, or choose Browse.";
+        else if (busy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
+        else if (job && job->error.isNotEmpty()) label=job->error;
+        else if (ready()) label=stale()?"Settings changed — render again":("Saved: "+job->output.getFileName());
+        else label=source.getFileName()+"  /  render using current controls";
+        g.drawFittedText(label,info,juce::Justification::centredLeft,2);
+        const auto first=area.removeFromTop(area.getHeight()/2);
+        float scale=1.0f;
+        if (!fileMode) for (const auto& b:live)
+            scale=std::max({scale,std::abs(b.inputMin),std::abs(b.inputMax),std::abs(b.outputMin),std::abs(b.outputMax)});
+        else if (ready()) for (int i=0;i<WorkspaceRender::bins;++i)
+            scale=std::max({scale,std::abs(job->original[i].lo),std::abs(job->original[i].hi),
+                std::abs(job->processed[i].lo),std::abs(job->processed[i].hi)});
+        drawWave(g,first,"INPUT",false,scale);
+        drawWave(g,area,"PROCESSED",true,scale);
+    }
+    bool isInterestedInFileDrag(const juce::StringArray& names) override { return fileMode&&!busy()&&names.size()==1; }
+    void filesDropped(const juce::StringArray& names,int,int) override
+    { if(isInterestedInFileDrag(names)) setSource(juce::File(names[0])); }
+private:
+    SkellSeparatorAudioProcessor& processor; EditHistory& history;
+    std::function<void()> onClose;
+    juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render / Save"},
+        cancel{"Cancel"}, drag{"Drag WAV"}, back{"Back"};
+    juce::ComboBox target;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<WorkspaceRender> job;
+    juce::File source;
+    bool fileMode=false;
+    std::deque<WaveformMonitor::Envelope> live;
+    bool busy() const { return job&&!job->done.load(std::memory_order_acquire); }
+    bool ready() const { return job&&job->done.load(std::memory_order_acquire)&&job->error.isEmpty()&&job->output.existsAsFile(); }
+    bool stale() const
+    {
+        if(!job||job->input!=source||job->stem!=target.getSelectedId()-1) return true;
+        for(const auto& c:job->snapshot)
+            if(auto* p=processor.apvts.getParameter(c.id); !p||std::abs(p->getValue()-c.before)>1.0e-6f) return true;
+        return false;
+    }
+    void setFileMode(bool v)
+    {
+        fileMode=v; processor.waveformMonitor.enable(isVisible()&&!v); live.clear();
+        for(auto* c:{static_cast<juce::Component*>(&browse),static_cast<juce::Component*>(&target),
+                    static_cast<juce::Component*>(&render),static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
+            c->setVisible(v);
+        monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
+        repaint();
+    }
+    void setSource(juce::File f) { if(!busy()&&f.existsAsFile()){job.reset();source=std::move(f);repaint();} }
+    void chooseInput()
+    {
+        if(busy()||chooser)return;
+        chooser=std::make_unique<juce::FileChooser>("Select audio",juce::File{},"*.wav;*.aif;*.aiff;*.flac;*.mp3");
+        juce::Component::SafePointer<AudioWorkspace> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& c){
+                if(!safe)return; const auto f=c.getResult();
+                if(f.existsAsFile())safe->setSource(f);
+                juce::MessageManager::callAsync([safe]{if(safe)safe->chooser.reset();});
+            });
+    }
+    void chooseOutput()
+    {
+        if(busy()||chooser||!source.existsAsFile())return;
+        chooser=std::make_unique<juce::FileChooser>("Save new 32-bit float WAV",
+            source.getSiblingFile(source.getFileNameWithoutExtension()+"-skell.wav"),"*.wav");
+        juce::Component::SafePointer<AudioWorkspace> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& c){
+                if(!safe)return; auto dest=c.getResult();
+                if(dest!=juce::File{}){
+                    dest=dest.withFileExtension(".wav");
+                    safe->job=std::make_unique<WorkspaceRender>(safe->source,dest,safe->history.snapshot(),safe->target.getSelectedId()-1);
+                    if(!safe->job->startThread()){safe->job->error="Unable to start render worker.";safe->job->done.store(true,std::memory_order_release);}
+                }
+                juce::MessageManager::callAsync([safe]{if(safe)safe->chooser.reset();});
+            });
+    }
+    void timerCallback() override
+    {
+        if(!isVisible())return;
+        if(!fileMode){
+            WaveformMonitor::Envelope b; const auto generation=processor.waveformMonitor.generation();
+            while(processor.waveformMonitor.pop(b)){
+                if(b.generation!=generation)continue;
+                if(!live.empty()&&b.sequence!=live.back().sequence+1u)live.clear();
+                live.push_back(b); if(live.size()>512)live.pop_front();
+            }
+        }
+        browse.setEnabled(!busy()); target.setEnabled(!busy());
+        render.setEnabled(!busy()&&source.existsAsFile()); cancel.setEnabled(busy());
+        drag.setEnabled(ready()&&!stale());
+        repaint();
+    }
+    void drawWave(juce::Graphics& g,juce::Rectangle<int> r,const juce::String& name,bool out,float scale)
+    {
+        r.reduce(0,3); g.setColour(juce::Colour(0xff111216));g.fillRoundedRectangle(r.toFloat(),6.0f);
+        auto label=r.removeFromTop(20); g.setColour(Theme::textDim);g.setFont(Theme::mono(11.0f));
+        g.drawText(name,label.reduced(8,0),juce::Justification::centredLeft);
+        auto plot=r.reduced(8,5).toFloat(); const float mid=plot.getCentreY(),amp=plot.getHeight()*0.47f/scale;
+        g.setColour(Theme::textDim.withAlpha(0.25f));g.drawHorizontalLine(juce::roundToInt(mid),plot.getX(),plot.getRight());
+        g.setColour(out?juce::Colour(0xff52b3c1):juce::Colour(0xff9698a0));
+        const int count=fileMode?(ready()?WorkspaceRender::bins:0):static_cast<int>(live.size());
+        for(int i=0;i<count;++i){
+            float lo,hi;
+            if(fileMode){const auto& b=out?job->processed[i]:job->original[i];lo=b.lo;hi=b.hi;}
+            else {const auto& b=live[static_cast<size_t>(i)];lo=out?b.outputMin:b.inputMin;hi=out?b.outputMax:b.inputMax;}
+            const float x=plot.getX()+plot.getWidth()*static_cast<float>(i+(fileMode?0:512-count))/512.0f;
+            g.drawVerticalLine(juce::roundToInt(x),mid-hi*amp,mid-lo*amp);
+        }
+    }
+};

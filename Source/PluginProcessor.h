@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include "dsp/Separator.h"
+#include "dsp/WaveformMonitor.h"
 #include "dsp/StemMixer.h"
 #include "dsp/SpectralAnalyzer.h"
 #include "dsp/StreamingNeural.h"
@@ -36,6 +37,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     SpectralAnalyzer spectra;
+    WaveformMonitor waveformMonitor;
     std::atomic<std::uint64_t> stateRevision { 0 };
     std::atomic<float> inputActivity { 0.0f };
     std::atomic<bool> hostBypassActive { false };

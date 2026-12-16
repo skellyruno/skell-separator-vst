@@ -4,6 +4,7 @@
 #include "ui/LookAndFeel.h"
 #include "ui/StemColumn.h"
 #include "ui/HeaderBar.h"
+#include "ui/AudioWorkspace.h"
 #include <SkellCore/GuidedTour.h>
 
 class SkellSeparatorAudioProcessorEditor final : public juce::AudioProcessorEditor,
@@ -22,6 +23,7 @@ public:
 private:
     void timerCallback() override;
     void showMenu();
+    void showWorkspace();
     void showGuidedTour(bool firstRun);
     void chooseQuality(int index);
     void applyScale(int percent);
@@ -31,6 +33,7 @@ private:
     EditHistory history;
     HeaderBar header;
     StemColumn ambience, voice, reverb;
+    std::unique_ptr<AudioWorkspace> workspace;
     float visualActivity = 0.0f;
     juce::uint32 lastBlockSeen = 0;
     int ticksWithoutAudio = 100;

@@ -96,6 +96,7 @@ void SkellSeparatorAudioProcessorEditor::resized()
           Theme::columnW, Theme::columnH);
     place(reverb, Theme::centres[2] - Theme::columnW * 0.5f, Theme::columnY,
           Theme::columnW, Theme::columnH);
+    if(workspace) workspace->setBounds(0,juce::roundToInt(107*sy),getWidth(),getHeight()-juce::roundToInt(107*sy));
 }
 
 void SkellSeparatorAudioProcessorEditor::timerCallback()
@@ -134,10 +135,22 @@ void SkellSeparatorAudioProcessorEditor::applyScale(int percent)
             juce::roundToInt(Theme::designH * percent / 100.0f));
 }
 
+void SkellSeparatorAudioProcessorEditor::showWorkspace()
+{
+    guidedTour.dismiss();
+    if(!workspace){
+        workspace=std::make_unique<AudioWorkspace>(processor,history,[this]{if(workspace)workspace->setVisible(false);});
+        addChildComponent(*workspace);
+    }
+    resized(); workspace->setVisible(true); workspace->toFront(true);
+}
+
 void SkellSeparatorAudioProcessorEditor::showMenu()
 {
     juce::PopupMenu popup;
     popup.addSectionHeader("SKELL SEPARATOR  /  1.13");
+    popup.addItem(52, "Audio Workspace");
+    popup.addSeparator();
     popup.addItem(1, "Reset All");
     popup.addItem(2, "Copy Settings to Clipboard");
     popup.addItem(3, "Input Mono Sum", true,
@@ -178,7 +191,8 @@ void SkellSeparatorAudioProcessorEditor::showMenu()
             if (safe == nullptr) return;
             auto& editor = *safe.getComponent();
             auto& p = editor.processor;
-            if (result == 51) editor.showGuidedTour(false);
+            if (result == 52) editor.showWorkspace();
+            else if (result == 51) editor.showGuidedTour(false);
             else if (result == 1) editor.history.reset();
             else if (result == 2)
             {

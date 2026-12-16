@@ -61,6 +61,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellSeparatorAudioProcessor
 void SkellSeparatorAudioProcessor::prepareToPlay(double sampleRate, int)
 {
     spectra.reset();
+    waveformMonitor.resetProducer();
     inputActivity.store(0.0f, std::memory_order_relaxed);
     overZeroBlocks.store(0, std::memory_order_relaxed);
     hostBypassActive.store(false, std::memory_order_relaxed);
@@ -167,6 +168,7 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
     bool overZero = false;
     Separator::Stems stemSamples {};
     std::array<float, 2> rawDelayed {};
+    const bool monitoring = waveformMonitor.beginBlock();
     for (int i = 0; i < n; ++i)
     {
         // Hosts occasionally deliver nonfinite samples during plugin/transport
@@ -212,6 +214,8 @@ void SkellSeparatorAudioProcessor::processAudio(juce::AudioBuffer<float>& b, boo
         }
         ++neuralSampleIndex;
         const auto out = mixer.mix(stemSamples, rawDelayed);
+        if (monitoring) waveformMonitor.sample(rawDelayed[0], channels==2 ? rawDelayed[1] : rawDelayed[0],
+                                              out[0], channels==2 ? out[1] : out[0]);
         l[i] = out[0];
         if (r != nullptr) r[i] = out[1];
         // DAW floating-point buses can exceed 0 dBFS without numerical
