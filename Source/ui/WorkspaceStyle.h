@@ -22,15 +22,15 @@ public:
         g.setColour((selected||filled?Theme::accent:juce::Colours::white).withAlpha(enabled?(selected||filled?.76f:.11f):.045f));
         g.drawRoundedRectangle(r,5.f,1.f);
         if(hasKeyboardFocus(true)){g.setColour(Theme::accent.withAlpha(.7f));g.drawRoundedRectangle(r.reduced(2.f),3.f,1.f);}
-        g.setColour(filled?Theme::onAccent:(!enabled?Theme::textDim.withAlpha(.55f):selected?Theme::accent:Theme::text));
-        g.setFont(Theme::mono(juce::jmax(10.f,getHeight()*.43f)));
+        g.setColour(filled?Theme::onAccent:(!enabled?Theme::textDim.withAlpha(.78f):selected?Theme::accent:Theme::text));
+        g.setFont(Theme::mono(juce::jmax(11.5f,getHeight()*.44f)));
         g.drawFittedText(getButtonText(),getLocalBounds().reduced(3),juce::Justification::centred,1,.85f);
     }
 };
 class WorkspaceStyle final : public juce::LookAndFeel_V4
 {
 public:
-    juce::Font getComboBoxFont(juce::ComboBox& box) override {return Theme::mono(juce::jmax(11.f,box.getHeight()*.42f));}
+    juce::Font getComboBoxFont(juce::ComboBox& box) override {return Theme::mono(juce::jmax(11.5f,box.getHeight()*.44f));}
     void drawComboBox(juce::Graphics& g,int width,int height,bool down,int,int,int,int,juce::ComboBox& box) override
     {
         auto r=juce::Rectangle<float>(0,0,static_cast<float>(width),static_cast<float>(height)).reduced(.75f);
@@ -45,8 +45,8 @@ public:
     {
         const float mid=y+height*.5f;
         const float left=static_cast<float>(x),right=left+width;
-        const float thickness=juce::jmax(2.f,height*.14f);
-        g.setColour(juce::Colour(0xff343a3c));g.fillRoundedRectangle(left,mid-thickness*.5f,width,thickness,thickness*.5f);
+        const float thickness=juce::jmax(3.f,height*.16f);
+        g.setColour(juce::Colour(0xff454b50));g.fillRoundedRectangle(left,mid-thickness*.5f,width,thickness,thickness*.5f);
         const float p=juce::jlimit(left,right,position);
         const auto c=Theme::accent.withAlpha(slider.isEnabled()?.9f:.25f);
         g.setColour(c);g.fillRoundedRectangle(left,mid-thickness*.5f,p-left,thickness,thickness*.5f);

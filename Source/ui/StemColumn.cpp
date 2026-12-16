@@ -9,6 +9,7 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, in
     addAndMakeVisible(mute);
     addAndMakeVisible(meter);
     meter.setVisible(!compactLayout);
+    if(compactLayout){solo.setWideLabel(true);mute.setWideLabel(true);}
     gain.setName(heading + " gain");
     gain.setTitle(heading + " gain");
     const auto gainId = stemId + "Gain";
@@ -70,15 +71,20 @@ void StemColumn::paint(juce::Graphics& g)
         juce::ColourGradient surface(juce::Colour(0xff24262a),r.getX(),r.getY(),
                                     juce::Colour(0xff181a1d),r.getX(),r.getBottom(),false);
         g.setGradientFill(surface);g.fillRoundedRectangle(r,7.0f*unit);
-        g.setColour(solo.getToggleState()?Theme::accent.withAlpha(.65f):juce::Colours::white.withAlpha(.09f));
+        g.setColour(workspaceTarget||solo.getToggleState()?Theme::accent.withAlpha(.65f):juce::Colours::white.withAlpha(.13f));
         g.drawRoundedRectangle(r,7.0f*unit,1.0f);
-        auto textArea=r.withTrimmedLeft(static_cast<float>(gain.getRight())+7.0f*unit).reduced(3.0f*unit,0);
-        g.setColour(Theme::text);g.setFont(Theme::display(juce::jmax(11.0f,15.0f*unit)));
+        if(workspaceTarget){
+            g.setColour(Theme::accent);g.fillRoundedRectangle(r.withWidth(2.5f*unit).reduced(0,8.f*unit),1.f);
+        }
+        auto textArea=r.withTrimmedLeft(static_cast<float>(gain.getRight())+9.0f*unit).reduced(3.0f*unit,0);
+        g.setColour(workspaceTarget?Theme::accent:Theme::text);
+        g.setFont(Theme::display(juce::jmax(12.5f,17.0f*unit)));
         g.drawFittedText(heading,textArea.removeFromTop(30.0f*unit).toNearestInt(),
                          juce::Justification::bottomLeft,1);
-        g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(9.0f,11.0f*unit)));
-        g.drawFittedText(stem==0?"RESIDUAL":stem==1?"VOCAL ESTIMATE":"REVERB ESTIMATE",
-                         textArea.removeFromTop(19.0f*unit).toNearestInt(),juce::Justification::centredLeft,1);
+        g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(10.5f,13.0f*unit)));
+        const auto detail=mute.getToggleState()?"MUTED IN MIX":solo.getToggleState()?"SOLO IN MIX":
+            stem==0?"RESIDUAL":stem==1?"VOCAL ESTIMATE":"REVERB ESTIMATE";
+        g.drawFittedText(detail,textArea.removeFromTop(20.0f*unit).toNearestInt(),juce::Justification::centredLeft,1);
         return;
     }
     g.addTransform(juce::AffineTransform::scale(getWidth() / Theme::columnW,
@@ -117,12 +123,13 @@ void StemColumn::resized()
     {
         if(getWidth()<=0||getHeight()<=0)return;
         const float u=getHeight()/100.0f;
-        const int kh=juce::jmax(1,getHeight()-juce::roundToInt(8*u));
+        const int kh=juce::jmax(1,getHeight()-juce::roundToInt(4*u));
         const int kw=juce::roundToInt(kh*260.0f/331.0f);
-        gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(4*u),kw,kh);
-        gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(13,juce::roundToInt(17*u)));
-        const int button=juce::roundToInt(35*u),x=gain.getRight()+juce::roundToInt(8*u),y=juce::roundToInt(55*u);
-        solo.setBounds(x,y,button,button);mute.setBounds(x+button+juce::roundToInt(5*u),y,button,button);
+        gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(2*u),kw,kh);
+        gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(14,juce::roundToInt(19*u)));
+        const int width=juce::roundToInt(69*u),height=juce::roundToInt(34*u);
+        const int x=gain.getRight()+juce::roundToInt(10*u),y=juce::roundToInt(58*u);
+        solo.setBounds(x,y,width,height);mute.setBounds(x+width+juce::roundToInt(6*u),y,width,height);
         meter.setBounds(0,0,1,1);
         return;
     }

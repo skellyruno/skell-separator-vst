@@ -17,6 +17,7 @@ public:
     void resized() override;
     void refresh(bool active, bool bypassed);
     void setCircular(bool circular) { gain.setCircular(circular); }
+    void setWorkspaceTarget(bool v) { if(workspaceTarget!=v){workspaceTarget=v;repaint();} }
     // Native UI qualification exercises the same callbacks as normal edits.
     juce::Slider& gainForQualification() noexcept { return gain; }
     juce::Button& soloForQualification() noexcept { return solo; }
@@ -25,6 +26,7 @@ private:
     SkellSeparatorAudioProcessor& processor;
     int stem;
     bool compactLayout;
+    bool workspaceTarget=false;
     bool panelAudible = true, panelActive = false, panelSolo = false, panelBypassed = false;
     juce::String heading;
     TickKnob gain;

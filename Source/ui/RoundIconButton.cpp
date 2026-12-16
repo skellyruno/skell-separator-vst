@@ -13,6 +13,18 @@ RoundIconButton::RoundIconButton(Kind k) : Button("round"), kind(k)
 
 void RoundIconButton::paintButton(juce::Graphics& g, bool hover, bool down)
 {
+    if(wideLabel&&(kind==Kind::solo||kind==Kind::mute)){
+        const auto r=getLocalBounds().toFloat().reduced(.75f);
+        const bool on=getToggleState(),hot=on&&kind==Kind::solo;
+        g.setColour(hot?Theme::accent:juce::Colour(on?0xff293827:0xff25292d).brighter(hover?.09f:0.f));
+        g.fillRoundedRectangle(r,4.f);
+        g.setColour((on?Theme::accent:juce::Colours::white).withAlpha(on?.8f:.16f));
+        g.drawRoundedRectangle(r,4.f,1.f);
+        g.setColour(hot?Theme::onAccent:on?Theme::accent:Theme::text);
+        g.setFont(Theme::mono(juce::jmax(10.5f,getHeight()*.47f)));
+        g.drawFittedText(kind==Kind::solo?"Solo":"Mute",getLocalBounds().reduced(2),juce::Justification::centred,1);
+        return;
+    }
     g.addTransform(juce::AffineTransform::scale(getWidth() / 38.0f, getHeight() / 38.0f));
     const bool on = getToggleState();
     const bool hot = on && (kind == Kind::solo);

@@ -53,11 +53,13 @@ int main(int argc, char** argv) {
             {"large-guided-tour", 1571, 896, 0, 4, false},
             {"standard-active", 1047, 597, 0, 5, false},
             {"standard-workspace-monitor", 1047, 597, 0, 6, false},
+            {"compact-workspace-monitor", 785, 448, 0, 6, false},
             {"compact-workspace-file", 785, 448, 0, 7, false},
             {"standard-workspace-rendered", 1047, 597, 0, 8, false},
             {"compact-workspace-rendered", 785, 448, 0, 8, false},
             {"large-workspace-rendered", 1571, 896, 0, 8, false},
-            {"standard-workspace-mix-adjusted", 1047, 597, 0, 9, false}
+            {"standard-workspace-mix-adjusted", 1047, 597, 0, 9, false},
+            {"compact-workspace-stale", 785, 448, 0, 10, false}
         };
         options.configure = [&](const skellcore::ui::headless::Scene& scene) {
             editor.dismissTourForScreenshot();
@@ -79,6 +81,11 @@ int main(int argc, char** argv) {
                 if(!editor.renderWorkspaceForScreenshot(fixture,1)||!editor.validateWorkspaceCacheForScreenshot()){
                     std::fprintf(stderr,"Adjusted Mix workspace render failed\n");++failures;
                 }
+            }
+            if(scene.mode==10){
+                if(!editor.renderWorkspaceForScreenshot(fixture,3))++failures;
+                setParameter(processor.apvts,"voiceGain",-9.0f);
+                editor.refreshWorkspaceForScreenshot();
             }
             if (scene.mode == 5 || scene.mode == 6) {
                 juce::AudioBuffer<float> samples(2,256);
@@ -128,7 +135,8 @@ int main(int argc, char** argv) {
             {"standard-classical", "standard-workspace-monitor"},
             {"compact-classical", "compact-workspace-file"},
             {"compact-workspace-file", "compact-workspace-rendered"},
-            {"standard-workspace-rendered", "standard-workspace-mix-adjusted"}
+            {"standard-workspace-rendered", "standard-workspace-mix-adjusted"},
+            {"compact-workspace-rendered", "compact-workspace-stale"}
         };
         const auto result = skellcore::ui::headless::render(editor, output, options);
         for (const auto& error : result.errors) {
