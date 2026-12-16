@@ -18,7 +18,7 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/waveform_monitor.cpp -o /tmp/skell-monitor
           /tmp/skell-monitor
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/file_audition_queue.cpp -o /tmp/skell-audition
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/file_audition_queue.cpp -o /tmp/skell-audition
           /tmp/skell-audition
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/preview_resampler.cpp -o /tmp/skell-preview-src
           /tmp/skell-preview-src

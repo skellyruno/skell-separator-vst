@@ -41,13 +41,14 @@ private:
         const int margin=resampler.margin();
         const int maxSource=static_cast<int>(std::ceil(block*static_cast<double>(inputRate)/hostRate))+2*margin+4;
         juce::AudioBuffer<float> a(channels,maxSource),b(channels,maxSource);
-        auto gen=queue.generation();
-        auto position=queue.seekIndex();
+        auto request=queue.request();
+        auto gen=request.generation;
+        auto position=request.index;
         while(!threadShouldExit()){
-            const auto requested=queue.generation();
-            if(requested!=gen){gen=requested;position=queue.seekIndex();}
+            const auto latest=queue.request();
+            if(latest.generation!=gen){request=latest;gen=request.generation;position=request.index;}
             if(position>=queue.duration()){
-                if(queue.isLooping()&&queue.duration()>0)position=0;
+                if(request.loop&&queue.duration()>0)position=0;
                 else {wait(5);continue;}
             }
             const int n=static_cast<int>(std::min<std::int64_t>(std::min<std::int64_t>(block,queue.freeFrames()),queue.duration()-position));
