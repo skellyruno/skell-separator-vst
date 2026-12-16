@@ -32,7 +32,12 @@ public:
         const double trace=s.ll+s.rr;
         if(trace<1e-18)return 1.f;
         // The normalized smaller eigenvalue of the 2x2 covariance, in [0,1].
-        const double spread=std::hypot(s.ll-s.rr,2.*std::abs(s.lr));
+        // Finite float STFT inputs imply covariance magnitudes <= O(FLT_MAX^2),
+        // well inside the range where these double squares are representable.
+        // The covariance update is a convex average (alpha in [0,1]).
+        const double delta=s.ll-s.rr;
+        const double real=s.lr.real(),imag=s.lr.imag();
+        const double spread=std::sqrt(delta*delta+4.*(real*real+imag*imag));
         const double diffuse=std::clamp(1.-spread/trace,0.,1.);
         // Conservative blend: preserve at least half the legacy side cue;
         // fade in with covariance warmup to avoid onset discontinuities.
