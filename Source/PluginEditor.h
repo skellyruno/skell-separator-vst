@@ -28,6 +28,7 @@ private:
     SkellSeparatorAudioProcessor& processor;
     SeparatorLookAndFeel style;
     juce::ComponentBoundsConstrainer constrainer;
+    EditHistory history;
     HeaderBar header;
     StemColumn ambience, voice, reverb;
     float visualActivity = 0.0f;

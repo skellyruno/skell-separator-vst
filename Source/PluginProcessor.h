@@ -36,6 +36,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     SpectralAnalyzer spectra;
+    std::atomic<std::uint64_t> stateRevision { 0 };
     std::atomic<float> inputActivity { 0.0f };
     std::atomic<bool> hostBypassActive { false };
     std::atomic<juce::uint32> audioBlockCounter { 0 };

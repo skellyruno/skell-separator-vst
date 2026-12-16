@@ -5,9 +5,10 @@ RoundIconButton::RoundIconButton(Kind k) : Button("round"), kind(k)
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
     setClickingTogglesState(k == Kind::solo || k == Kind::mute);
     const char* description = k == Kind::solo ? "Solo stem" : k == Kind::mute ? "Mute stem"
-                              : k == Kind::previous ? "Previous preset"
-                              : k == Kind::next ? "Next preset" : "Open settings menu";
+                              : k == Kind::previous ? "Undo last edit"
+                              : k == Kind::next ? "Redo last edit" : "Open settings menu";
     setTooltip(description);
+    setTitle(description);
 }
 
 void RoundIconButton::paintButton(juce::Graphics& g, bool hover, bool down)
@@ -31,7 +32,7 @@ void RoundIconButton::paintButton(juce::Graphics& g, bool hover, bool down)
     g.fillEllipse(3.2f, 3.3f, 31.0f, 31.0f);
     g.setColour(dim ? Theme::accent.withAlpha(0.72f) : juce::Colours::white.withAlpha(0.09f));
     g.drawEllipse(4.2f, 4.3f, 29.0f, 29.0f, 1.1f);
-    g.setColour(hot ? juce::Colours::white : (dim ? Theme::accent : Theme::text));
+    g.setColour((hot ? juce::Colours::white : (dim ? Theme::accent : Theme::text)).withMultipliedAlpha(isEnabled() ? 1.0f : 0.30f));
     if (kind == Kind::solo || kind == Kind::mute)
     {
         g.setFont(Theme::mono(16.5f));
@@ -40,9 +41,18 @@ void RoundIconButton::paintButton(juce::Graphics& g, bool hover, bool down)
     }
     else if (kind == Kind::menu)
     {
-        // Three filled circles, not font-dependent Unicode ellipsis glyphs.
-        for (float x : { 12.0f, 19.0f, 26.0f })
-            g.fillEllipse(x - 1.6f, 17.4f, 3.2f, 3.2f);
+        juce::Path cog;
+        for (int i = 0; i < 32; ++i)
+        {
+            const float angle = juce::MathConstants<float>::twoPi * static_cast<float>(i) / 32.0f;
+            const float radius = (i % 4 == 0 || i % 4 == 3) ? 7.0f : 9.0f;
+            const float x = 19.0f + radius * std::cos(angle);
+            const float y = 19.0f + radius * std::sin(angle);
+            if (i == 0) cog.startNewSubPath(x,y); else cog.lineTo(x,y);
+        }
+        cog.closeSubPath();
+        g.strokePath(cog, juce::PathStrokeType(1.5f));
+        g.drawEllipse(15.5f,15.5f,7.0f,7.0f,1.5f);
     }
     else
     {

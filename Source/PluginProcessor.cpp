@@ -287,6 +287,7 @@ void SkellSeparatorAudioProcessor::setStateInformation(const void* data, int siz
             presetIndex.store(juce::jlimit(0, 3, static_cast<int>(tree.getProperty("preset", 0))));
             circularKnobs.store(static_cast<bool>(tree.getProperty("circularKnobs", false)));
             apvts.replaceState(tree);
+            stateRevision.fetch_add(1, std::memory_order_release);
         }
 }
 

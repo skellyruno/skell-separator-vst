@@ -4,13 +4,15 @@
 #include "StemMeter.h"
 #include "RoundIconButton.h"
 #include "../PluginProcessor.h"
+#include "EditHistory.h"
 #include <memory>
 
 class StemColumn final : public juce::Component
 {
 public:
-    StemColumn(SkellSeparatorAudioProcessor&, int stemIndex,
+    StemColumn(SkellSeparatorAudioProcessor&, EditHistory&, int stemIndex,
                juce::String title, const juce::String& stemId, float defaultDb);
+    ~StemColumn() override { if (dragging && gainAttachment) gainAttachment->endGesture(); }
     void paint(juce::Graphics&) override;
     void resized() override;
     void refresh(bool active, bool bypassed);
@@ -24,6 +26,8 @@ private:
     RoundIconButton solo { RoundIconButton::Kind::solo };
     RoundIconButton mute { RoundIconButton::Kind::mute };
     StemMeter meter;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> soloAttachment, muteAttachment;
+    bool dragging = false;
+    float dragBefore = 0.0f, dragAfter = 0.0f;
+    std::uint64_t dragRevision = 0;
+    std::unique_ptr<juce::ParameterAttachment> gainAttachment, soloAttachment, muteAttachment;
 };

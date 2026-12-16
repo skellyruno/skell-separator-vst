@@ -1,6 +1,6 @@
 #include "StemColumn.h"
 
-StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, int index,
+StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, int index,
                        juce::String title, const juce::String& stemId, float def)
     : processor(p), stem(index), heading(std::move(title)), gain(def), meter(p.spectra, index)
 {
@@ -8,12 +8,46 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, int index,
     addAndMakeVisible(solo);
     addAndMakeVisible(mute);
     addAndMakeVisible(meter);
-    gainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        p.apvts, stemId + "Gain", gain);
-    soloAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        p.apvts, stemId + "Solo", solo);
-    muteAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        p.apvts, stemId + "Mute", mute);
+    const auto gainId = stemId + "Gain";
+    auto* param = p.apvts.getParameter(gainId);
+    gainAttachment = std::make_unique<juce::ParameterAttachment>(*param,
+        [this](float value) { gain.setValue(value, juce::dontSendNotification); });
+    gainAttachment->sendInitialUpdate();
+    gain.onDragStart = [this, param, &p] {
+        dragging = true;
+        dragRevision = p.stateRevision.load(std::memory_order_acquire);
+        dragBefore = dragAfter = param->getValue();
+        gainAttachment->beginGesture();
+    };
+    gain.onValueChange = [this, param, gainId, &history] {
+        const auto value = static_cast<float>(gain.getValue());
+        if (dragging)
+        {
+            gainAttachment->setValueAsPartOfGesture(value);
+            dragAfter = param->getValue();
+        }
+        else history.set(gainId, param->convertTo0to1(value));
+    };
+    gain.onDragEnd = [this, param, gainId, &history, &p] {
+        if (!dragging) return;
+        dragging = false;
+        gainAttachment->endGesture();
+        if (dragRevision == p.stateRevision.load(std::memory_order_acquire)
+            && std::abs(param->getValue()-dragAfter) < 1.0e-6f)
+            history.record(gainId,dragBefore,dragAfter);
+    };
+    auto bind = [&p, &history](RoundIconButton& button, const juce::String& id) {
+        auto* buttonPtr = &button;
+        auto attachment = std::make_unique<juce::ParameterAttachment>(*p.apvts.getParameter(id),
+            [buttonPtr](float v) { buttonPtr->setToggleState(v > 0.5f, juce::dontSendNotification); });
+        attachment->sendInitialUpdate();
+        button.onClick = [buttonPtr, id, &history] {
+            history.set(id, buttonPtr->getToggleState() ? 1.0f : 0.0f);
+        };
+        return attachment;
+    };
+    soloAttachment = bind(solo, stemId + "Solo");
+    muteAttachment = bind(mute, stemId + "Mute");
     gain.setTooltip("Drag to adjust " + heading + " level; double-click to reset to 0 dB; right-click to type.");
     solo.setTooltip("Isolate " + heading + " (solo)");
     mute.setTooltip("Silence " + heading + " (mute)");
