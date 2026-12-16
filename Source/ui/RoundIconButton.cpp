@@ -32,7 +32,7 @@ void RoundIconButton::paintButton(juce::Graphics& g, bool hover, bool down)
     g.fillEllipse(3.2f, 3.3f, 31.0f, 31.0f);
     g.setColour(dim ? Theme::accent.withAlpha(0.72f) : juce::Colours::white.withAlpha(0.09f));
     g.drawEllipse(4.2f, 4.3f, 29.0f, 29.0f, 1.1f);
-    g.setColour((hot ? juce::Colours::white : (dim ? Theme::accent : Theme::text)).withMultipliedAlpha(isEnabled() ? 1.0f : 0.30f));
+    g.setColour((hot ? Theme::onAccent : (dim ? Theme::accent : Theme::text)).withMultipliedAlpha(isEnabled() ? 1.0f : 0.30f));
     if (kind == Kind::solo || kind == Kind::mute)
     {
         g.setFont(Theme::mono(16.5f));

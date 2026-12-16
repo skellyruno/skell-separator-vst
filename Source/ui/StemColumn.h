@@ -11,15 +11,19 @@ class StemColumn final : public juce::Component
 {
 public:
     StemColumn(SkellSeparatorAudioProcessor&, EditHistory&, int stemIndex,
-               juce::String title, const juce::String& stemId, float defaultDb);
+               juce::String title, const juce::String& stemId, float defaultDb, bool compact = false);
     ~StemColumn() override { if (dragging && gainAttachment) gainAttachment->endGesture(); }
     void paint(juce::Graphics&) override;
     void resized() override;
     void refresh(bool active, bool bypassed);
     void setCircular(bool circular) { gain.setCircular(circular); }
+    // Native UI qualification exercises the same callbacks as normal edits.
+    juce::Slider& gainForQualification() noexcept { return gain; }
+    juce::Button& soloForQualification() noexcept { return solo; }
 private:
     SkellSeparatorAudioProcessor& processor;
     int stem;
+    bool compactLayout;
     bool panelAudible = true, panelActive = false, panelSolo = false, panelBypassed = false;
     juce::String heading;
     TickKnob gain;

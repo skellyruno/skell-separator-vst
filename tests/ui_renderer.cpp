@@ -55,7 +55,8 @@ int main(int argc, char** argv) {
             {"standard-workspace-monitor", 1047, 597, 0, 6, false},
             {"compact-workspace-file", 785, 448, 0, 7, false},
             {"standard-workspace-rendered", 1047, 597, 0, 8, false},
-            {"compact-workspace-rendered", 785, 448, 0, 8, false}
+            {"compact-workspace-rendered", 785, 448, 0, 8, false},
+            {"large-workspace-rendered", 1571, 896, 0, 8, false}
         };
         options.configure = [&](const skellcore::ui::headless::Scene& scene) {
             editor.dismissTourForScreenshot();
@@ -65,9 +66,9 @@ int main(int argc, char** argv) {
             setParameter(processor.apvts, "engineMode", scene.mode == 3 ? 1.0f : 0.0f);
             if (scene.mode == 6 || scene.mode == 7) editor.showWorkspaceForScreenshot(scene.mode == 7);
             if(scene.mode==8){
-                if(!editor.renderWorkspaceForScreenshot(fixture)||!editor.validateWorkspaceCacheForScreenshot()){
-                    std::fprintf(stderr,"Workspace fixture render or static waveform cache failed\n");++failures;
-                }else std::printf("Static waveform cache: two paths built once, then reused\n");
+                if(!editor.renderWorkspaceForScreenshot(fixture)||!editor.validateWorkspaceCacheForScreenshot()||!editor.validateWorkspaceControlsForScreenshot()){
+                    std::fprintf(stderr,"Workspace fixture render, parameter/undo, or static waveform cache failed\n");++failures;
+                }else std::printf("Static waveform cache and linked stem gain/undo/stale-render checks passed\n");
             }
             if (scene.mode == 5 || scene.mode == 6) {
                 juce::AudioBuffer<float> samples(2,256);
@@ -102,6 +103,7 @@ int main(int argc, char** argv) {
                 if (child->getWidth() <= 0 || child->getHeight() <= 0)
                     errors.add("zero-sized UI child");
             }
+            if(!editor.validateWorkspaceLayoutForScreenshot())errors.add("workspace children overlap or exceed bounds");
             if (headers != 1 || stemColumns != 3)
                 errors.add("expected one real header and exactly three real stem panels");
             return errors;

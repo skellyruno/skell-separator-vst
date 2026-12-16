@@ -1,13 +1,16 @@
 #include "StemColumn.h"
 
 StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, int index,
-                       juce::String title, const juce::String& stemId, float def)
-    : processor(p), stem(index), heading(std::move(title)), gain(def), meter(p.spectra, index)
+                       juce::String title, const juce::String& stemId, float def, bool compact)
+    : processor(p), stem(index), compactLayout(compact), heading(std::move(title)), gain(def), meter(p.spectra, index)
 {
     addAndMakeVisible(gain);
     addAndMakeVisible(solo);
     addAndMakeVisible(mute);
     addAndMakeVisible(meter);
+    meter.setVisible(!compactLayout);
+    gain.setName(heading + " gain");
+    gain.setTitle(heading + " gain");
     const auto gainId = stemId + "Gain";
     auto* param = p.apvts.getParameter(gainId);
     gainAttachment = std::make_unique<juce::ParameterAttachment>(*param,
@@ -48,6 +51,11 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, in
     };
     soloAttachment = bind(solo, stemId + "Solo");
     muteAttachment = bind(mute, stemId + "Mute");
+    // Compact cards paint the solo outline from the shared attachment state.
+    if(compactLayout) {
+        solo.onStateChange=[this]{repaint();};
+        mute.onStateChange=[this]{repaint();};
+    }
     gain.setTooltip("Drag to adjust " + heading + " level; double-click to reset to 0 dB; right-click to type.");
     solo.setTooltip("Isolate " + heading + " (solo)");
     mute.setTooltip("Silence " + heading + " (mute)");
@@ -55,6 +63,24 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, in
 
 void StemColumn::paint(juce::Graphics& g)
 {
+    if(compactLayout)
+    {
+        const auto r=getLocalBounds().toFloat().reduced(0.6f);
+        const float unit=getHeight()/100.0f;
+        juce::ColourGradient surface(juce::Colour(0xff24262a),r.getX(),r.getY(),
+                                    juce::Colour(0xff181a1d),r.getX(),r.getBottom(),false);
+        g.setGradientFill(surface);g.fillRoundedRectangle(r,7.0f*unit);
+        g.setColour(solo.getToggleState()?Theme::accent.withAlpha(.65f):juce::Colours::white.withAlpha(.09f));
+        g.drawRoundedRectangle(r,7.0f*unit,1.0f);
+        auto textArea=r.withTrimmedLeft(static_cast<float>(gain.getRight())+7.0f*unit).reduced(3.0f*unit,0);
+        g.setColour(Theme::text);g.setFont(Theme::display(juce::jmax(11.0f,15.0f*unit)));
+        g.drawFittedText(heading,textArea.removeFromTop(30.0f*unit).toNearestInt(),
+                         juce::Justification::bottomLeft,1);
+        g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(9.0f,11.0f*unit)));
+        g.drawFittedText(stem==0?"RESIDUAL":stem==1?"VOCAL ESTIMATE":"REVERB ESTIMATE",
+                         textArea.removeFromTop(19.0f*unit).toNearestInt(),juce::Justification::centredLeft,1);
+        return;
+    }
     g.addTransform(juce::AffineTransform::scale(getWidth() / Theme::columnW,
                                                  getHeight() / Theme::columnH));
     const auto panel = juce::Rectangle<float>(7.5f, 1.0f, 295.0f, 469.0f);
@@ -87,6 +113,18 @@ void StemColumn::paint(juce::Graphics& g)
 
 void StemColumn::resized()
 {
+    if(compactLayout)
+    {
+        const float u=getHeight()/100.0f;
+        const int kh=juce::jmax(1,getHeight()-juce::roundToInt(8*u));
+        const int kw=juce::roundToInt(kh*260.0f/331.0f);
+        gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(4*u),kw,kh);
+        gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(13,juce::roundToInt(17*u)));
+        const int button=juce::roundToInt(31*u),x=gain.getRight()+juce::roundToInt(8*u),y=juce::roundToInt(57*u);
+        solo.setBounds(x,y,button,button);mute.setBounds(x+button+juce::roundToInt(5*u),y,button,button);
+        meter.setBounds(0,0,1,1);
+        return;
+    }
     const float sx = getWidth() / Theme::columnW;
     const float sy = getHeight() / Theme::columnH;
     auto place = [sx, sy](juce::Component& c, float x, float y, float w, float h)

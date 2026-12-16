@@ -23,6 +23,8 @@ public:
     void refreshWorkspaceForScreenshot() { if(workspace) workspace->refreshForScreenshot(); }
     bool renderWorkspaceForScreenshot(const juce::File& input) { showWorkspace(); return workspace->renderFileForScreenshot(input); }
     bool validateWorkspaceCacheForScreenshot() { return workspace&&workspace->validateFileWaveCacheForScreenshot(); }
+    bool validateWorkspaceControlsForScreenshot() { return workspace&&workspace->validateStemControlsForScreenshot(); }
+    bool validateWorkspaceLayoutForScreenshot() const { return !workspace||!workspace->isVisible()||workspace->validateLayoutForScreenshot(); }
     bool replayTourForScreenshot() { showGuidedTour(false); return guidedTour.isShowing(); }
 private:
     void timerCallback() override;

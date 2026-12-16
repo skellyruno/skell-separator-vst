@@ -38,7 +38,7 @@ void EngineBadge::paintButton(juce::Graphics& g, bool hover, bool down)
     g.drawRoundedRectangle(surface.reduced(0.5f), 4.7f, 1.0f);
     g.setColour(lit ? Theme::accent : juce::Colour(0xff494b54));
     g.fillRoundedRectangle(5.0f, 4.0f, 51.0f, 18.0f, 3.4f);
-    g.setColour(lit ? juce::Colours::white : Theme::text);
+    g.setColour(lit ? Theme::onAccent : Theme::text);
     g.setFont(Theme::mono(10.5f));
     g.drawText(neuralSelected ? "STUDIO" : "LIVE", 5, 4, 51, 18,
                juce::Justification::centred, false);
@@ -103,7 +103,7 @@ void HeaderBar::paint(juce::Graphics& g)
     g.drawLine(432.0f, 42.0f, 432.0f, 92.0f, 1.2f);
     // Status is diagnostic, never a limiter. Two-line space preserves the arrows.
     const auto colour = overloadVisible ? juce::Colour(0xffef6b69)
-        : bypassActive ? Theme::textDim : processingActive ? juce::Colour(0xff78c9a2) : Theme::textDim;
+        : bypassActive ? Theme::textDim : processingActive ? Theme::accent : Theme::textDim;
     g.setColour(colour.withAlpha(overloadVisible || processingActive ? 0.95f : 0.5f));
     g.fillEllipse(937.0f, 49.0f, 10.0f, 10.0f);
     g.setFont(Theme::mono(11.8f));

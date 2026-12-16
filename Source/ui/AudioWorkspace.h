@@ -3,6 +3,8 @@
 #include "WorkspaceExport.h"
 #include "FileAuditionWorker.h"
 #include "Theme.h"
+#include "StemColumn.h"
+#include "WorkspaceStyle.h"
 #include <deque>
 
 // Optional panel. All data comes from real processor samples or completed file jobs.
@@ -11,20 +13,26 @@ class AudioWorkspace final : public juce::Component, public juce::FileDragAndDro
 {
 public:
     AudioWorkspace(SkellSeparatorAudioProcessor& p, EditHistory& h, std::function<void()> close)
-        : processor(p),history(h),onClose(std::move(close))
+        : processor(p),history(h),onClose(std::move(close)),
+          ambienceControl(p,h,0,"Ambience","ambience",0.0f,true),
+          voiceControl(p,h,1,"Voice","voice",0.0f,true),
+          reverbControl(p,h,2,"Voice Reverb","reverb",0.0f,true)
     {
         for(juce::Component* b:std::array<juce::Component*,8>{&monitor,&file,&browse,&render,&save,&cancel,&drag,&back})
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})addAndMakeVisible(*c);
-        for(juce::TextButton* b:std::array<juce::TextButton*,12>{&monitor,&file,&browse,&render,&save,&cancel,&drag,&back,&play,&stop,&loop,&ab}){
-            b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff27272c));
-            b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff3a4053));
-            b->setColour(juce::TextButton::textColourOffId,Theme::text);
-            b->setColour(juce::TextButton::textColourOnId,juce::Colours::white);
-        }
-        target.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff27272c));
-        target.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff494950));
+        for(auto* stem:{&ambienceControl,&voiceControl,&reverbControl})addAndMakeVisible(*stem);
+        render.primary=true;
+        target.setLookAndFeel(&workspaceStyle);
+        seek.setLookAndFeel(&workspaceStyle);
+        target.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff1e2124));
+        target.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff3a4140));
+        target.setColour(juce::ComboBox::textColourId,Theme::text);
+        target.setColour(juce::ComboBox::arrowColourId,Theme::accent);
+        seek.setColour(juce::Slider::trackColourId,Theme::accent);
+        seek.setColour(juce::Slider::thumbColourId,Theme::accent);
+        seek.setColour(juce::Slider::backgroundColourId,juce::Colour(0xff313639));
         target.setTooltip("Choose the current mix or one isolated stem");
         seek.setSliderStyle(juce::Slider::LinearHorizontal);
         seek.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
@@ -44,7 +52,7 @@ public:
         ab.onClick=[this]{processor.fileAudition.setProcessed(ab.getToggleState());};
         seek.onValueChange=[this]{if(prepareAudition())processor.fileAudition.seek(static_cast<std::int64_t>(seek.getValue()*static_cast<double>(processor.fileAudition.duration())));};
         target.addItem("Mix",1); target.addItem("Ambience",2);
-        target.addItem("Voice",3); target.addItem("Reverb",4); target.setSelectedId(1);
+        target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
         monitor.onClick=[this]{setFileMode(false);};
         file.onClick=[this]{setFileMode(true);};
         browse.onClick=[this]{chooseInput();};
@@ -86,8 +94,41 @@ public:
         const auto second=createComponentSnapshot(getLocalBounds(),true,1.0f);
         return second.isValid()&&filePathBuilds==warm;
     }
+    bool validateStemControlsForScreenshot()
+    {
+        if(!fileMode||!viewReady||viewStale)return false;
+        // All three controls write the same APVTS parameters and history used
+        // on the main screen; a change invalidates the previous render.
+        const std::array<StemColumn*,3> controls{&ambienceControl,&voiceControl,&reverbControl};
+        const std::array<const char*,3> ids{"ambienceGain","voiceGain","reverbGain"};
+        for(std::size_t i=0;i<controls.size();++i){
+            auto& gain=controls[i]->gainForQualification();
+            auto* param=processor.apvts.getParameter(ids[i]);
+            const auto previous=param->getValue();
+            gain.setValue(-7.5,juce::sendNotificationSync);
+            timerCallback();
+            if(std::abs(param->convertFrom0to1(param->getValue())+7.5f)>0.001f||!viewStale||save.isEnabled()||drag.isEnabled())return false;
+            history.undo();timerCallback();
+            if(std::abs(param->getValue()-previous)>1e-6f||viewStale)return false;
+            history.redo();timerCallback();if(!viewStale)return false;
+            history.undo();timerCallback();if(viewStale)return false;
+        }
+        return true;
+    }
+    bool validateLayoutForScreenshot() const
+    {
+        std::vector<const juce::Component*> visible;
+        for(auto* c:getChildren())if(c->isVisible())visible.push_back(c);
+        for(std::size_t i=0;i<visible.size();++i){
+            const auto b=visible[i]->getBounds();
+            if(b.isEmpty()||!getLocalBounds().contains(b))return false;
+            for(std::size_t j=i+1;j<visible.size();++j)if(b.intersects(visible[j]->getBounds()))return false;
+        }
+        return !fileMode||(ambienceControl.isVisible()&&voiceControl.isVisible()&&reverbControl.isVisible());
+    }
     ~AudioWorkspace() override
     {
+        target.setLookAndFeel(nullptr); seek.setLookAndFeel(nullptr);
         stopTimer(); processor.waveformMonitor.enable(false);
         closeAudition(); chooser.reset(); exportJob.reset(); job.reset();
     }
@@ -99,52 +140,67 @@ public:
     }
     void resized() override
     {
-        auto area=getLocalBounds().reduced(16);
-        auto top=area.removeFromTop(34);
-        monitor.setBounds(top.removeFromLeft(92)); file.setBounds(top.removeFromLeft(92));
-        back.setBounds(top.removeFromRight(82));
-        area.removeFromTop(8);
-        auto bottom=area.removeFromBottom(35);
-        browse.setBounds(bottom.removeFromLeft(88)); bottom.removeFromLeft(6);
-        target.setBounds(bottom.removeFromLeft(154)); bottom.removeFromLeft(6);
-        render.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
-        save.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
-        cancel.setBounds(bottom.removeFromLeft(74));
-        drag.setBounds(bottom.removeFromRight(105));
-        area.removeFromBottom(5);
-        auto transport=area.removeFromBottom(35);
-        play.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
-        stop.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
-        loop.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
-        ab.setBounds(transport.removeFromLeft(110)); transport.removeFromLeft(8);
-        seek.setBounds(transport);
+        const auto l=layout();
+        auto top=l.top;
+        const auto button=[this](juce::Rectangle<int>& row,juce::Component& c,int width){
+            c.setBounds(row.removeFromLeft(px(width))); row.removeFromLeft(px(6));
+        };
+        button(top,monitor,96);button(top,file,96);
+        back.setBounds(top.removeFromRight(px(92)));
+        auto actions=l.actions;
+        button(actions,browse,98);button(actions,target,172);button(actions,render,104);
+        button(actions,save,104);button(actions,cancel,84);
+        drag.setBounds(actions.removeFromRight(px(124)));
+        auto transport=l.transport;
+        button(transport,play,72);button(transport,stop,64);button(transport,loop,64);
+        button(transport,ab,112);seek.setBounds(transport.reduced(px(4),0));
+        auto rail=l.rail;
+        const int gap=px(7);
+        const int height=(rail.getHeight()-2*gap)/3;
+        ambienceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
+        voiceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
+        reverbControl.setBounds(rail);
     }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(Theme::background);
-        auto area=getLocalBounds().reduced(16);
-        auto title=area.removeFromTop(34);
-        g.setColour(Theme::textDim); g.setFont(Theme::mono(13.0f));
-        g.drawText("AUDIO WORKSPACE",title.withTrimmedLeft(190).withTrimmedRight(90),juce::Justification::centred);
-        area.removeFromTop(11); area.removeFromBottom(fileMode?84:0);
-        g.setColour(Theme::text); g.setFont(Theme::mono(13.0f));
-        auto info=area.removeFromTop(30);
+        const auto l=layout();
+        auto title=l.top.withTrimmedLeft(px(212)).withTrimmedRight(px(104));
+        g.setColour(Theme::text);g.setFont(Theme::display(static_cast<float>(px(16))));
+        g.drawText("AUDIO WORKSPACE",title,juce::Justification::centred);
+        g.setColour(juce::Colours::white.withAlpha(.08f));
+        g.drawHorizontalLine(l.top.getBottom()+px(5),static_cast<float>(l.top.getX()),static_cast<float>(l.top.getRight()));
+        g.setColour(Theme::text);g.setFont(Theme::mono(static_cast<float>(px(13))));
+        auto info=l.info;
+        if(fileMode){
+            auto railLabel=info.removeFromRight(l.rail.getWidth());
+            g.setColour(Theme::accent.withAlpha(.9f));g.setFont(Theme::mono(static_cast<float>(px(12))));
+            g.drawText("STEM CONTROLS  /  LINKED",railLabel,juce::Justification::centredLeft);
+            info.removeFromRight(px(10));
+        }
+        g.setColour(Theme::text);g.setFont(Theme::mono(static_cast<float>(px(13))));
         juce::String label;
-        if (!fileMode) label="LIVE MONITOR  /  latency-aligned stereo envelope";
-        else if (source==juce::File{}) label="Drop a mono/stereo audio file here, or choose Browse.";
+        if (!fileMode) label="LIVE MONITOR  /  latency-aligned input and output";
+        else if (source==juce::File{}) label="DROP AUDIO HERE  /  or Browse";
         else if (renderBusy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
         else if (exportBusy()) label="Saving WAV  "+juce::String(exportJob->progress.load()*100.0f,0)+"%";
         else if (job && job->error.isNotEmpty()) label=job->error;
         else if (viewReady) {
-            label=viewStale?"Settings or source changed — render again":("Preview ready: "+source.getFileName());
-            if(exportJob&&exportJob->done.load(std::memory_order_acquire))
+            label=viewStale?"CHANGES DETECTED  /  Render again":("READY  /  "+source.getFileName());
+            if(!viewStale&&exportJob&&exportJob->done.load(std::memory_order_acquire))
                 label=exportJob->error.isEmpty()?("Saved: "+exportJob->output.getFileName()):exportJob->error;
             if(!viewStale&&!viewPreview)label+="  /  audition requires an active supported host rate";
             else if(auditionWorker&&auditionWorker->failed.load(std::memory_order_acquire))label+="  /  audition decode failed";
             else if(processor.fileAudition.isPlaying())label+="  /  audition via DAW output";
         }
         else label=source.getFileName()+"  /  render using current controls";
-        g.drawFittedText(label,info,juce::Justification::centredLeft,2);
+        g.drawFittedText(label,info,juce::Justification::centredLeft,1,.85f);
+        if(fileMode){
+            g.setColour(Theme::textDim);g.setFont(Theme::mono(static_cast<float>(px(11))));
+            g.drawFittedText("Render to apply changes  /  S & M affect Mix",l.hint,
+                juce::Justification::centredLeft,1);
+        }
+        auto area=l.waves;
         const auto first=area.removeFromTop(area.getHeight()/2);
         float scale=1.0f;
         if (!fileMode) for (const auto& b:live)
@@ -159,9 +215,9 @@ public:
 private:
     SkellSeparatorAudioProcessor& processor; EditHistory& history;
     std::function<void()> onClose;
-    class DragButton final : public juce::TextButton {
+    class DragButton final : public WorkspaceButton {
     public:
-        DragButton() : juce::TextButton("Drag WAV") {}
+        DragButton() : WorkspaceButton("Drag WAV") {}
         std::function<void()> onDrag;
         void mouseDown(const juce::MouseEvent& e) override { started=false; juce::TextButton::mouseDown(e); }
         void mouseDrag(const juce::MouseEvent& e) override {
@@ -171,10 +227,12 @@ private:
         }
     private: bool started=false;
     };
-    juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render"},
+    WorkspaceStyle workspaceStyle;
+    StemColumn ambienceControl,voiceControl,reverbControl;
+    WorkspaceButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render"},
         save{"Save WAV"}, cancel{"Cancel"}, back{"Back"};
     DragButton drag;
-    juce::TextButton play{"Play"},stop{"Stop"},loop{"Loop"},ab{"Processed"};
+    WorkspaceButton play{"Play"},stop{"Stop"},loop{"Loop"},ab{"Processed"};
     juce::Slider seek;
     std::unique_ptr<FileAuditionWorker> auditionWorker;
     juce::ComboBox target;
@@ -183,6 +241,21 @@ private:
     std::unique_ptr<WorkspaceExport> exportJob;
     juce::File source;
     bool fileMode=false;
+    int px(int size) const noexcept {return juce::jmax(1,juce::roundToInt(size*getWidth()/Theme::designW));}
+    struct Layout {juce::Rectangle<int> top,info,waves,rail,hint,transport,actions;};
+    Layout layout() const
+    {
+        Layout l;auto r=getLocalBounds().reduced(px(16));
+        l.top=r.removeFromTop(px(36));r.removeFromTop(px(9));
+        l.info=r.removeFromTop(px(26));r.removeFromTop(px(4));
+        l.actions=r.removeFromBottom(px(34));r.removeFromBottom(px(5));
+        l.transport=r.removeFromBottom(px(34));r.removeFromBottom(px(5));
+        l.hint=r.removeFromBottom(px(18));r.removeFromBottom(px(3));
+        if(fileMode){l.rail=r.removeFromRight(px(264));r.removeFromRight(px(12));}
+        else {l.rail={};r=getLocalBounds().reduced(px(16));r.removeFromTop(px(75));}
+        l.waves=r;
+        return l;
+    }
     // Message-thread view cache. Completed render envelopes are immutable;
     // drawing must not repeatedly stat audio files or rebuild static paths.
     bool viewReady=false,viewStale=true,viewPreview=false;
@@ -227,6 +300,7 @@ private:
     void setFileMode(bool v)
     {
         fileMode=v; processor.waveformMonitor.enable(isVisible()&&!v); live.clear();
+        for(auto* stem:{&ambienceControl,&voiceControl,&reverbControl})stem->setVisible(v);
         if(!v)processor.fileAudition.pause();
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})c->setVisible(v);
         for(auto* c:{static_cast<juce::Component*>(&browse),static_cast<juce::Component*>(&target),
@@ -234,7 +308,7 @@ private:
                     static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
             c->setVisible(v);
         monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
-        repaint();
+        resized();repaint();
     }
     bool hasPreviewRate() const
     {
@@ -324,7 +398,10 @@ private:
             }
         }
         const bool working=busy();
-        if(fileMode)refreshFileView();
+        if(fileMode){
+            refreshFileView();
+            for(auto* stem:{&ambienceControl,&voiceControl,&reverbControl})stem->setCircular(processor.getKnobCircular());
+        }
         browse.setEnabled(!working); target.setEnabled(!working);
         render.setEnabled(fileMode&&!working&&source.existsAsFile()); cancel.setEnabled(working);
         save.setEnabled(fileMode&&!working&&viewReady&&!viewStale);
@@ -344,12 +421,20 @@ private:
     }
     void drawWave(juce::Graphics& g,juce::Rectangle<int> r,const juce::String& name,bool out,float scale)
     {
-        r.reduce(0,3); g.setColour(juce::Colour(0xff111216));g.fillRoundedRectangle(r.toFloat(),6.0f);
-        auto label=r.removeFromTop(20); g.setColour(Theme::textDim);g.setFont(Theme::mono(11.0f));
-        g.drawText(name,label.reduced(8,0),juce::Justification::centredLeft);
-        auto plot=r.reduced(8,5).toFloat(); const float mid=plot.getCentreY(),amp=plot.getHeight()*0.47f/scale;
+        r.reduce(0,px(3));
+        const auto panel=r.toFloat();
+        g.setColour(juce::Colour(0xff101215));g.fillRoundedRectangle(panel,px(7));
+        g.setColour(juce::Colours::white.withAlpha(.075f));g.drawRoundedRectangle(panel.reduced(.5f),px(7),1.f);
+        auto label=r.removeFromTop(px(24));g.setColour(out?Theme::accent:Theme::textDim);
+        g.setFont(Theme::mono(static_cast<float>(px(12))));
+        g.drawText(out?"PROCESSED OUTPUT":"ORIGINAL INPUT",label.reduced(px(10),0),juce::Justification::centredLeft);
+        auto plot=r.reduced(px(10),px(6)).toFloat(); const float mid=plot.getCentreY(),amp=plot.getHeight()*0.46f/scale;
+        for(int i=1;i<8;++i){
+            const float x=plot.getX()+plot.getWidth()*i/8.0f;
+            g.setColour(juce::Colours::white.withAlpha(i%2==0?.065f:.027f));g.drawVerticalLine(juce::roundToInt(x),plot.getY(),plot.getBottom());
+        }
         g.setColour(Theme::textDim.withAlpha(0.25f));g.drawHorizontalLine(juce::roundToInt(mid),plot.getX(),plot.getRight());
-        g.setColour(out?juce::Colour(0xff52b3c1):juce::Colour(0xff9698a0));
+        g.setColour(out?Theme::accent.withAlpha(.86f):juce::Colour(0xff9fa5ac));
         const int count=fileMode?(viewReady?WorkspaceRender::bins:0):static_cast<int>(live.size());
         auto point=[&](int i,bool high){
             float lo,hi;
@@ -373,13 +458,17 @@ private:
                 g.fillPath(fileWavePaths[ix]);
             }else{juce::Path wave;makePath(wave);g.fillPath(wave);}
         }
+        if(fileMode&&!viewReady){
+            g.setColour(Theme::textDim.withAlpha(.8f));g.setFont(Theme::mono(static_cast<float>(px(13))));
+            g.drawText(source==juce::File{}?"No audio loaded":"Render to update waveform",plot.toNearestInt(),juce::Justification::centred);
+        }
         if(fileMode&&viewReady){
-            g.setColour(Theme::textDim);g.setFont(Theme::mono(11.0f));
+            g.setColour(Theme::textDim);g.setFont(Theme::mono(static_cast<float>(px(11))));
             g.drawText(juce::String(static_cast<double>(job->lengthFrames)/job->sampleRate,2)+" s",label.reduced(8,0),juce::Justification::centredRight);
             const auto length=processor.fileAudition.duration();
             if(length>0){
                 const float x=plot.getX()+plot.getWidth()*static_cast<float>(static_cast<double>(processor.fileAudition.currentPosition())/static_cast<double>(length));
-                g.setColour(juce::Colours::white.withAlpha(.65f));g.drawVerticalLine(juce::roundToInt(x),plot.getY(),plot.getBottom());
+                g.setColour(Theme::accent.withAlpha(.8f));g.drawVerticalLine(juce::roundToInt(x),plot.getY(),plot.getBottom());
             }
         }
     }
