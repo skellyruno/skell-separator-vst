@@ -214,7 +214,7 @@ public:
             status="MONITOR"; detail=live.empty()?"Waiting for incoming audio":"Latency-aligned input and output";
             success=!live.empty();
         }else if(source==juce::File{}){
-            status="NO FILE";detail="Drop audio into the workspace or browse";
+            status="NO FILE";detail="Import a mono or stereo recording";
         }else if(renderBusy()||exportBusy()){
             status=renderBusy()?"RENDERING":"SAVING";
             progress=juce::jlimit(0.f,1.f,renderBusy()?job->progress.load():exportJob->progress.load());
@@ -248,8 +248,8 @@ public:
             g.setColour(Theme::accent);g.fillRect(bar.withWidth(bar.getWidth()*progress));
         }
         if(fileMode){
-            g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(10.5f,static_cast<float>(px(13)))));
-            const auto hint=viewStale&&viewReady?"Settings changed — render again before audition or export"
+            g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(11.f,static_cast<float>(px(13)))));
+            const auto hint=viewStale&&viewReady?"Settings changed - render again before audition or export"
                 :target.getSelectedId()==1?"Mix output: Solo and Mute included":"Isolated output: Solo and Mute apply to Mix only";
             auto h=l.hint;
             auto targetLabel=h.removeFromRight(px(400));
@@ -527,8 +527,8 @@ private:
                     const double duration=fileMode?static_cast<double>(job->lengthFrames)/job->sampleRate
                         :rate>0?512.*WaveformMonitor::bucketSamples/rate:0.;
                     if(duration>0.){
-                        const double secs=fileMode?duration*i/4.:-duration*(4-i)/4.;
-                        const auto text=juce::String(secs,duration<10.?1:0)+"s";
+                        const double secs=i==4&&!fileMode?0.:fileMode?duration*i/4.:-duration*(4-i)/4.;
+                        const auto text=juce::String(secs,duration<10.?2:0)+"s";
                         const int width=px(58);
                         const int left=juce::jlimit(footer.getX(),juce::jmax(footer.getX(),footer.getRight()-width),juce::roundToInt(x)-width/2);
                         g.setColour(Theme::textDim);g.drawText(text,left,footer.getY(),width,footer.getHeight(),juce::Justification::centred);
