@@ -4,6 +4,7 @@
 #include <atomic>
 #include "dsp/Separator.h"
 #include "dsp/WaveformMonitor.h"
+#include "dsp/FileAuditionQueue.h"
 #include "dsp/StemMixer.h"
 #include "dsp/SpectralAnalyzer.h"
 #include "dsp/StreamingNeural.h"
@@ -38,6 +39,8 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     SpectralAnalyzer spectra;
     WaveformMonitor waveformMonitor;
+    FileAuditionQueue fileAudition;
+    std::atomic<std::uint32_t> auditionHostRate{0};
     std::atomic<std::uint64_t> stateRevision { 0 };
     std::atomic<float> inputActivity { 0.0f };
     std::atomic<bool> hostBypassActive { false };
@@ -84,6 +87,8 @@ private:
     skell::NeuralVoiceBlend neuralBlend;
     StemMixer mixer;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monoBlend;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> auditionMix,auditionAB;
+    std::array<float,2> lastAudition{};
     std::array<std::atomic<float>*, 3> gainParams {}, soloParams {}, muteParams {};
     std::atomic<float>* modeParam = nullptr;
     std::atomic<float>* bypassParam = nullptr;

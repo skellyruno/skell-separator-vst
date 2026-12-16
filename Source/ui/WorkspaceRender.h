@@ -28,6 +28,10 @@ public:
     std::atomic<float> progress{0};
     std::atomic<bool> done{false};
     juce::String error;
+    std::int64_t lengthFrames=0;
+    double sampleRate=0.0;
+    juce::int64 sourceBytes=0;
+    juce::Time sourceModified;
     void run() override
     {
         try { render(); }
@@ -39,6 +43,7 @@ private:
     void render()
     {
         if (input==output || output.exists()) { error="Choose a new WAV path; existing files are protected."; return; }
+        sourceBytes=input.getSize(); sourceModified=input.getLastModificationTime();
         juce::AudioFormatManager formats; formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(input));
         if (!reader || reader->numChannels<1 || reader->numChannels>2 || reader->lengthInSamples<=0
@@ -46,6 +51,7 @@ private:
         { error="Unsupported or invalid mono/stereo audio file."; return; }
         const auto length=reader->lengthInSamples;
         const auto rate=reader->sampleRate;
+        lengthFrames=length; sampleRate=rate;
         const int channels=static_cast<int>(reader->numChannels);
         // Limit classical RIFF size and processing time without allocating the entire recording.
         if (length>static_cast<juce::int64>(rate*3600.0) || length>4000000000LL/(4*channels))
@@ -110,6 +116,8 @@ private:
         if (!writer->flush()) { error="WAV flush failed."; return; }
         writer.reset();
         if (threadShouldExit()) { error="Cancelled."; return; }
+        if(input.getSize()!=sourceBytes||input.getLastModificationTime()!=sourceModified)
+        {error="Source file changed during render.";return;}
         // A same-directory hard link publishes the fully closed temporary WAV
         // atomically without replacing a destination created by another process.
         // Fail closed on filesystems without hard-link support.

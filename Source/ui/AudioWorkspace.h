@@ -1,5 +1,6 @@
 #pragma once
 #include "WorkspaceRender.h"
+#include "FileAuditionWorker.h"
 #include "Theme.h"
 #include <deque>
 
@@ -14,6 +15,24 @@ public:
         for(juce::Component* b:std::array<juce::Component*,7>{&monitor,&file,&browse,&render,&cancel,&drag,&back})
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
+        for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})addAndMakeVisible(*c);
+        seek.setSliderStyle(juce::Slider::LinearHorizontal);
+        seek.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+        seek.setRange(0.0,1.0,0.0001);
+        seek.setTooltip("Seek in the original and processed file together");
+        loop.setClickingTogglesState(true); ab.setClickingTogglesState(true);
+        ab.setToggleState(true,juce::dontSendNotification);
+        play.setTooltip("Audition through the DAW audio engine. Never plays into offline bounces.");
+        play.onClick=[this]{
+            if(processor.fileAudition.isPlaying()){processor.fileAudition.pause();return;}
+            if(!prepareAudition())return;
+            if(processor.fileAudition.currentPosition()>=processor.fileAudition.duration())processor.fileAudition.seek(0);
+            processor.fileAudition.play();
+        };
+        stop.onClick=[this]{processor.fileAudition.pause();processor.fileAudition.seek(0);};
+        loop.onClick=[this]{processor.fileAudition.setLoop(loop.getToggleState());};
+        ab.onClick=[this]{processor.fileAudition.setProcessed(ab.getToggleState());};
+        seek.onValueChange=[this]{if(prepareAudition())processor.fileAudition.seek(static_cast<std::int64_t>(seek.getValue()*processor.fileAudition.duration()));};
         target.addItem("Current mix",1); target.addItem("Ambience",2);
         target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
         monitor.onClick=[this]{setFileMode(false);};
@@ -35,11 +54,12 @@ public:
     ~AudioWorkspace() override
     {
         stopTimer(); processor.waveformMonitor.enable(false);
-        chooser.reset(); job.reset();
+        closeAudition(); chooser.reset(); job.reset();
     }
     void visibilityChanged() override
     {
         processor.waveformMonitor.enable(isVisible()&&!fileMode);
+        if(!isVisible())processor.fileAudition.pause();
         live.clear();
     }
     void resized() override
@@ -55,12 +75,19 @@ public:
         render.setBounds(bottom.removeFromLeft(115)); bottom.removeFromLeft(6);
         cancel.setBounds(bottom.removeFromLeft(74));
         drag.setBounds(bottom.removeFromRight(125));
+        area.removeFromBottom(5);
+        auto transport=area.removeFromBottom(35);
+        play.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
+        stop.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
+        loop.setBounds(transport.removeFromLeft(64)); transport.removeFromLeft(6);
+        ab.setBounds(transport.removeFromLeft(110)); transport.removeFromLeft(8);
+        seek.setBounds(transport);
     }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(Theme::background);
         auto area=getLocalBounds().reduced(16);
-        area.removeFromTop(45); area.removeFromBottom(44);
+        area.removeFromTop(45); area.removeFromBottom(fileMode?84:0);
         g.setColour(Theme::text); g.setFont(Theme::mono(13.0f));
         auto info=area.removeFromTop(30);
         juce::String label;
@@ -68,7 +95,12 @@ public:
         else if (source==juce::File{}) label="Drop a mono/stereo audio file here, or choose Browse.";
         else if (busy()) label="Rendering "+source.getFileName()+"  "+juce::String(job->progress.load()*100.0f,0)+"%";
         else if (job && job->error.isNotEmpty()) label=job->error;
-        else if (ready()) label=stale()?"Settings changed — render again":("Saved: "+job->output.getFileName());
+        else if (ready()) {
+            label=stale()?"Settings changed — render again":("Saved: "+job->output.getFileName());
+            if(!stale()&&!canPreview())label+="  /  audition requires matching DAW sample rate";
+            else if(auditionWorker&&auditionWorker->failed.load(std::memory_order_acquire))label+="  /  audition decode failed";
+            else if(processor.fileAudition.isPlaying())label+="  /  audition via DAW output";
+        }
         else label=source.getFileName()+"  /  render using current controls";
         g.drawFittedText(label,info,juce::Justification::centredLeft,2);
         const auto first=area.removeFromTop(area.getHeight()/2);
@@ -102,6 +134,9 @@ private:
     juce::TextButton monitor{"Monitor"}, file{"File"}, browse{"Browse"}, render{"Render / Save"},
         cancel{"Cancel"}, back{"Back"};
     DragButton drag;
+    juce::TextButton play{"Play"},stop{"Stop"},loop{"Loop"},ab{"Processed"};
+    juce::Slider seek;
+    std::unique_ptr<FileAuditionWorker> auditionWorker;
     juce::ComboBox target;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<WorkspaceRender> job;
@@ -120,13 +155,38 @@ private:
     void setFileMode(bool v)
     {
         fileMode=v; processor.waveformMonitor.enable(isVisible()&&!v); live.clear();
+        if(!v)processor.fileAudition.pause();
+        for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})c->setVisible(v);
         for(auto* c:{static_cast<juce::Component*>(&browse),static_cast<juce::Component*>(&target),
                     static_cast<juce::Component*>(&render),static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
             c->setVisible(v);
         monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
         repaint();
     }
-    void setSource(juce::File f) { if(!busy()&&f.existsAsFile()){job.reset();source=std::move(f);repaint();} }
+    bool canPreview() const
+    {
+        return ready()&&!stale()&&job->lengthFrames>0&&
+            std::abs(job->sampleRate-static_cast<double>(processor.auditionHostRate.load(std::memory_order_acquire)))<0.5
+            &&job->input.getSize()==job->sourceBytes&&job->input.getLastModificationTime()==job->sourceModified;
+    }
+    bool prepareAudition()
+    {
+        if(!canPreview())return false;
+        if(auditionWorker)return !auditionWorker->failed.load(std::memory_order_acquire);
+        processor.fileAudition.configure(job->lengthFrames,static_cast<std::uint32_t>(juce::roundToInt(job->sampleRate)));
+        processor.fileAudition.setLoop(loop.getToggleState());
+        processor.fileAudition.setProcessed(ab.getToggleState());
+        auditionWorker=std::make_unique<FileAuditionWorker>(processor.fileAudition,job->input,job->output);
+        if(!auditionWorker->startThread()){auditionWorker.reset();return false;}
+        return true;
+    }
+    void closeAudition()
+    {
+        processor.fileAudition.pause();
+        auditionWorker.reset();
+        processor.fileAudition.configure(0,0);
+    }
+    void setSource(juce::File f) { if(!busy()&&f.existsAsFile()){closeAudition();job.reset();source=std::move(f);repaint();} }
     void chooseInput()
     {
         if(busy()||chooser)return;
@@ -150,6 +210,7 @@ private:
                 if(!safe)return; auto dest=c.getResult();
                 if(dest!=juce::File{}){
                     dest=dest.withFileExtension(".wav");
+                    safe->closeAudition();
                     safe->job=std::make_unique<WorkspaceRender>(safe->source,dest,safe->history.snapshot(),safe->target.getSelectedId()-1);
                     if(!safe->job->startThread()){safe->job->error="Unable to start render worker.";safe->job->done.store(true,std::memory_order_release);}
                 }
@@ -170,6 +231,16 @@ private:
         browse.setEnabled(!busy()); target.setEnabled(!busy());
         render.setEnabled(!busy()&&source.existsAsFile()); cancel.setEnabled(busy());
         drag.setEnabled(ready()&&!stale());
+        const bool previewReady=fileMode&&canPreview();
+        if(!previewReady)processor.fileAudition.pause();
+        play.setEnabled(previewReady); stop.setEnabled(previewReady); loop.setEnabled(previewReady);
+        ab.setEnabled(previewReady); seek.setEnabled(previewReady);
+        play.setButtonText(processor.fileAudition.isPlaying()?"Pause":"Play");
+        ab.setButtonText(ab.getToggleState()?"Processed":"Original");
+        if(!seek.isMouseButtonDown()){
+            const auto length=processor.fileAudition.duration();
+            seek.setValue(length>0?static_cast<double>(processor.fileAudition.currentPosition())/static_cast<double>(length):0.0,juce::dontSendNotification);
+        }
         repaint();
     }
     void drawWave(juce::Graphics& g,juce::Rectangle<int> r,const juce::String& name,bool out,float scale)
