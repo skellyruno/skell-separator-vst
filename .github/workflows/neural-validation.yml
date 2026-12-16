@@ -22,6 +22,15 @@ jobs:
           /tmp/skell-audition
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/preview_resampler.cpp -o /tmp/skell-preview-src
           /tmp/skell-preview-src
+      - name: Checkout public pinned JUCE for native file worker test
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 29396c22c93392d6738e021b83196283d6e4d850
+          path: _juce-native-test
+          persist-credentials: false
+      - name: Native JUCE WAV audition worker qualification
+        run: bash tests/run_native_audition_worker.sh "$GITHUB_WORKSPACE/_juce-native-test"
       - name: Compile and run fixed-latency + missed-deadline tests
         run: bash tests/run_neural_contract.sh
       - name: Deterministic non-real-time neural inference (offline bounce)
