@@ -56,7 +56,8 @@ int main(int argc, char** argv) {
             {"compact-workspace-file", 785, 448, 0, 7, false},
             {"standard-workspace-rendered", 1047, 597, 0, 8, false},
             {"compact-workspace-rendered", 785, 448, 0, 8, false},
-            {"large-workspace-rendered", 1571, 896, 0, 8, false}
+            {"large-workspace-rendered", 1571, 896, 0, 8, false},
+            {"standard-workspace-mix-adjusted", 1047, 597, 0, 9, false}
         };
         options.configure = [&](const skellcore::ui::headless::Scene& scene) {
             editor.dismissTourForScreenshot();
@@ -69,6 +70,15 @@ int main(int argc, char** argv) {
                 if(!editor.renderWorkspaceForScreenshot(fixture)||!editor.validateWorkspaceCacheForScreenshot()||!editor.validateWorkspaceControlsForScreenshot()){
                     std::fprintf(stderr,"Workspace fixture render, parameter/undo, or static waveform cache failed\n");++failures;
                 }else std::printf("Static waveform cache and linked stem gain/undo/stale-render checks passed\n");
+            }
+            if(scene.mode==9){
+                setParameter(processor.apvts,"ambienceGain",-12.0f);
+                setParameter(processor.apvts,"voiceGain",3.0f);
+                setParameter(processor.apvts,"reverbGain",-6.0f);
+                setParameter(processor.apvts,"reverbMute",1.0f);
+                if(!editor.renderWorkspaceForScreenshot(fixture,1)||!editor.validateWorkspaceCacheForScreenshot()){
+                    std::fprintf(stderr,"Adjusted Mix workspace render failed\n");++failures;
+                }
             }
             if (scene.mode == 5 || scene.mode == 6) {
                 juce::AudioBuffer<float> samples(2,256);
@@ -117,7 +127,8 @@ int main(int argc, char** argv) {
             {"standard-classical", "standard-active"},
             {"standard-classical", "standard-workspace-monitor"},
             {"compact-classical", "compact-workspace-file"},
-            {"compact-workspace-file", "compact-workspace-rendered"}
+            {"compact-workspace-file", "compact-workspace-rendered"},
+            {"standard-workspace-rendered", "standard-workspace-mix-adjusted"}
         };
         const auto result = skellcore::ui::headless::render(editor, output, options);
         for (const auto& error : result.errors) {

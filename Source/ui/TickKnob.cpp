@@ -10,11 +10,12 @@ TickKnob::TickKnob(float defaultValue) : defaultDb(defaultValue)
     setTextBoxStyle(juce::Slider::TextBoxBelow, false, 146, 29);
     setTextValueSuffix(" dB");
     textFromValueFunction = [](double v) {
-        return v <= -39.95 ? juce::String("-inf dB") : juce::String(v, 1) + " dB";
+        return v <= -39.95 ? juce::String("-inf") : juce::String(v, 1);
     };
     valueFromTextFunction = [](const juce::String& str) {
         return str.containsIgnoreCase("inf") ? -40.0 : str.getDoubleValue();
     };
+    updateText(); // Slider appends its suffix exactly once, including after resize.
     setDoubleClickReturnValue(true, defaultDb);
     setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
     renderFace();

@@ -115,12 +115,13 @@ void StemColumn::resized()
 {
     if(compactLayout)
     {
+        if(getWidth()<=0||getHeight()<=0)return;
         const float u=getHeight()/100.0f;
         const int kh=juce::jmax(1,getHeight()-juce::roundToInt(8*u));
         const int kw=juce::roundToInt(kh*260.0f/331.0f);
         gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(4*u),kw,kh);
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(13,juce::roundToInt(17*u)));
-        const int button=juce::roundToInt(31*u),x=gain.getRight()+juce::roundToInt(8*u),y=juce::roundToInt(57*u);
+        const int button=juce::roundToInt(35*u),x=gain.getRight()+juce::roundToInt(8*u),y=juce::roundToInt(55*u);
         solo.setBounds(x,y,button,button);mute.setBounds(x+button+juce::roundToInt(5*u),y,button,button);
         meter.setBounds(0,0,1,1);
         return;

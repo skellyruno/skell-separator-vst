@@ -78,8 +78,8 @@ public:
     }
     void selectViewForScreenshot(bool useFile) { setFileMode(useFile); timerCallback(); }
     void refreshForScreenshot() { timerCallback(); }
-    bool renderFileForScreenshot(const juce::File& input) {
-        setFileMode(true); setSource(input); target.setSelectedId(3); startRender();
+    bool renderFileForScreenshot(const juce::File& input,int targetId=3) {
+        setFileMode(true); setSource(input); target.setSelectedId(targetId); startRender();
         if(!job||!job->waitForThreadToExit(15000))return false;
         timerCallback(); return ready();
     }
@@ -101,8 +101,12 @@ public:
         // on the main screen; a change invalidates the previous render.
         const std::array<StemColumn*,3> controls{&ambienceControl,&voiceControl,&reverbControl};
         const std::array<const char*,3> ids{"ambienceGain","voiceGain","reverbGain"};
+        const std::array<const char*,3> soloIds{"ambienceSolo","voiceSolo","reverbSolo"};
+        const std::array<const char*,3> muteIds{"ambienceMute","voiceMute","reverbMute"};
         for(std::size_t i=0;i<controls.size();++i){
             auto& gain=controls[i]->gainForQualification();
+            if(gain.getTextFromValue(0.0)!="0.0 dB"||gain.getTextFromValue(-40.0)!="-inf dB"||
+               gain.getValueFromText("-inf dB")!=-40.0)return false;
             auto* param=processor.apvts.getParameter(ids[i]);
             const auto previous=param->getValue();
             gain.setValue(-7.5,juce::sendNotificationSync);
@@ -112,6 +116,16 @@ public:
             if(std::abs(param->getValue()-previous)>1e-6f||viewStale)return false;
             history.redo();timerCallback();if(!viewStale)return false;
             history.undo();timerCallback();if(viewStale)return false;
+            const std::array<juce::Button*,2> buttons{&controls[i]->soloForQualification(),&controls[i]->muteForQualification()};
+            const std::array<const char*,2> buttonIds{soloIds[i],muteIds[i]};
+            for(std::size_t j=0;j<buttons.size();++j){
+                auto* toggle=processor.apvts.getParameter(buttonIds[j]);const auto prior=toggle->getValue();
+                buttons[j]->setToggleState(prior<0.5f,juce::sendNotificationSync);
+                timerCallback();
+                if(toggle->getValue()==prior||!viewStale||save.isEnabled()||drag.isEnabled())return false;
+                history.undo();timerCallback();
+                if(toggle->getValue()!=prior||viewStale)return false;
+            }
         }
         return true;
     }
@@ -154,12 +168,14 @@ public:
         auto transport=l.transport;
         button(transport,play,72);button(transport,stop,64);button(transport,loop,64);
         button(transport,ab,112);seek.setBounds(transport.reduced(px(4),0));
-        auto rail=l.rail;
-        const int gap=px(7);
-        const int height=(rail.getHeight()-2*gap)/3;
-        ambienceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
-        voiceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
-        reverbControl.setBounds(rail);
+        if(fileMode&&!l.rail.isEmpty()){
+            auto rail=l.rail;
+            const int gap=px(7);
+            const int height=juce::jmax(1,(rail.getHeight()-2*gap)/3);
+            ambienceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
+            voiceControl.setBounds(rail.removeFromTop(height));rail.removeFromTop(gap);
+            reverbControl.setBounds(rail);
+        }
     }
     void paint(juce::Graphics& g) override
     {
@@ -206,8 +222,8 @@ public:
         if (!fileMode) for (const auto& b:live)
             scale=std::max({scale,std::abs(b.inputMin),std::abs(b.inputMax),std::abs(b.outputMin),std::abs(b.outputMax)});
         else if (viewReady) scale=fileScale;
-        drawWave(g,first,"INPUT",false,scale);
-        drawWave(g,area,"PROCESSED",true,scale);
+        drawWave(g,first,"ORIGINAL INPUT",false,scale);
+        drawWave(g,area,"PROCESSED OUTPUT",true,scale);
     }
     bool isInterestedInFileDrag(const juce::StringArray& names) override { return fileMode&&!busy()&&names.size()==1; }
     void filesDropped(const juce::StringArray& names,int,int) override
@@ -427,7 +443,7 @@ private:
         g.setColour(juce::Colours::white.withAlpha(.075f));g.drawRoundedRectangle(panel.reduced(.5f),px(7),1.f);
         auto label=r.removeFromTop(px(24));g.setColour(out?Theme::accent:Theme::textDim);
         g.setFont(Theme::mono(static_cast<float>(px(12))));
-        g.drawText(out?"PROCESSED OUTPUT":"ORIGINAL INPUT",label.reduced(px(10),0),juce::Justification::centredLeft);
+        g.drawText(name,label.reduced(px(10),0),juce::Justification::centredLeft);
         auto plot=r.reduced(px(10),px(6)).toFloat(); const float mid=plot.getCentreY(),amp=plot.getHeight()*0.46f/scale;
         for(int i=1;i<8;++i){
             const float x=plot.getX()+plot.getWidth()*i/8.0f;

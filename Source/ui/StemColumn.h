@@ -20,6 +20,7 @@ public:
     // Native UI qualification exercises the same callbacks as normal edits.
     juce::Slider& gainForQualification() noexcept { return gain; }
     juce::Button& soloForQualification() noexcept { return solo; }
+    juce::Button& muteForQualification() noexcept { return mute; }
 private:
     SkellSeparatorAudioProcessor& processor;
     int stem;

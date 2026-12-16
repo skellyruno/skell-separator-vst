@@ -21,7 +21,7 @@ public:
     void dismissTourForScreenshot() { guidedTour.dismiss(); if(workspace) workspace->setVisible(false); }
     void showWorkspaceForScreenshot(bool fileView) { showWorkspace(); workspace->selectViewForScreenshot(fileView); }
     void refreshWorkspaceForScreenshot() { if(workspace) workspace->refreshForScreenshot(); }
-    bool renderWorkspaceForScreenshot(const juce::File& input) { showWorkspace(); return workspace->renderFileForScreenshot(input); }
+    bool renderWorkspaceForScreenshot(const juce::File& input,int targetId=3) { showWorkspace(); return workspace->renderFileForScreenshot(input,targetId); }
     bool validateWorkspaceCacheForScreenshot() { return workspace&&workspace->validateFileWaveCacheForScreenshot(); }
     bool validateWorkspaceControlsForScreenshot() { return workspace&&workspace->validateStemControlsForScreenshot(); }
     bool validateWorkspaceLayoutForScreenshot() const { return !workspace||!workspace->isVisible()||workspace->validateLayoutForScreenshot(); }
