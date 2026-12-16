@@ -21,6 +21,7 @@ public:
     void dismissTourForScreenshot() { guidedTour.dismiss(); if(workspace) workspace->setVisible(false); }
     void showWorkspaceForScreenshot(bool fileView) { showWorkspace(); workspace->selectViewForScreenshot(fileView); }
     void refreshWorkspaceForScreenshot() { if(workspace) workspace->refreshForScreenshot(); }
+    bool renderWorkspaceForScreenshot(const juce::File& input) { showWorkspace(); return workspace->renderFileForScreenshot(input); }
     bool replayTourForScreenshot() { showGuidedTour(false); return guidedTour.isShowing(); }
 private:
     void timerCallback() override;

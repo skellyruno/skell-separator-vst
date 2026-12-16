@@ -17,6 +17,15 @@ public:
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})addAndMakeVisible(*c);
+        for(juce::TextButton* b:std::array<juce::TextButton*,12>{&monitor,&file,&browse,&render,&save,&cancel,&drag,&back,&play,&stop,&loop,&ab}){
+            b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff27272c));
+            b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff3a4053));
+            b->setColour(juce::TextButton::textColourOffId,Theme::text);
+            b->setColour(juce::TextButton::textColourOnId,juce::Colours::white);
+        }
+        target.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff27272c));
+        target.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff494950));
+        target.setTooltip("Choose the current mix or one isolated stem");
         seek.setSliderStyle(juce::Slider::LinearHorizontal);
         seek.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         seek.setRange(0.0,1.0,0.0001);
@@ -34,8 +43,8 @@ public:
         loop.onClick=[this]{processor.fileAudition.setLoop(loop.getToggleState());};
         ab.onClick=[this]{processor.fileAudition.setProcessed(ab.getToggleState());};
         seek.onValueChange=[this]{if(prepareAudition())processor.fileAudition.seek(static_cast<std::int64_t>(seek.getValue()*static_cast<double>(processor.fileAudition.duration())));};
-        target.addItem("Current mix",1); target.addItem("Ambience",2);
-        target.addItem("Voice",3); target.addItem("Voice Reverb",4); target.setSelectedId(1);
+        target.addItem("Mix",1); target.addItem("Ambience",2);
+        target.addItem("Voice",3); target.addItem("Reverb",4); target.setSelectedId(1);
         monitor.onClick=[this]{setFileMode(false);};
         file.onClick=[this]{setFileMode(true);};
         browse.onClick=[this]{chooseInput();};
@@ -61,6 +70,11 @@ public:
     }
     void selectViewForScreenshot(bool useFile) { setFileMode(useFile); timerCallback(); }
     void refreshForScreenshot() { timerCallback(); }
+    bool renderFileForScreenshot(const juce::File& input) {
+        setFileMode(true); setSource(input); target.setSelectedId(3); startRender();
+        if(!job||!job->waitForThreadToExit(15000))return false;
+        timerCallback(); return ready();
+    }
     ~AudioWorkspace() override
     {
         stopTimer(); processor.waveformMonitor.enable(false);
@@ -81,7 +95,7 @@ public:
         area.removeFromTop(8);
         auto bottom=area.removeFromBottom(35);
         browse.setBounds(bottom.removeFromLeft(88)); bottom.removeFromLeft(6);
-        target.setBounds(bottom.removeFromLeft(120)); bottom.removeFromLeft(6);
+        target.setBounds(bottom.removeFromLeft(154)); bottom.removeFromLeft(6);
         render.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
         save.setBounds(bottom.removeFromLeft(90)); bottom.removeFromLeft(6);
         cancel.setBounds(bottom.removeFromLeft(74));
@@ -98,7 +112,10 @@ public:
     {
         g.fillAll(Theme::background);
         auto area=getLocalBounds().reduced(16);
-        area.removeFromTop(45); area.removeFromBottom(fileMode?84:0);
+        auto title=area.removeFromTop(34);
+        g.setColour(Theme::textDim); g.setFont(Theme::mono(13.0f));
+        g.drawText("AUDIO WORKSPACE",title.withTrimmedLeft(190).withTrimmedRight(90),juce::Justification::centred);
+        area.removeFromTop(11); area.removeFromBottom(fileMode?84:0);
         g.setColour(Theme::text); g.setFont(Theme::mono(13.0f));
         auto info=area.removeFromTop(30);
         juce::String label;
@@ -294,12 +311,27 @@ private:
         g.setColour(Theme::textDim.withAlpha(0.25f));g.drawHorizontalLine(juce::roundToInt(mid),plot.getX(),plot.getRight());
         g.setColour(out?juce::Colour(0xff52b3c1):juce::Colour(0xff9698a0));
         const int count=fileMode?(ready()?WorkspaceRender::bins:0):static_cast<int>(live.size());
-        for(int i=0;i<count;++i){
+        auto point=[&](int i,bool high){
             float lo,hi;
             if(fileMode){const auto ix=static_cast<std::size_t>(i);const auto& b=out?job->processed[ix]:job->original[ix];lo=b.lo;hi=b.hi;}
             else {const auto& b=live[static_cast<size_t>(i)];lo=out?b.outputMin:b.inputMin;hi=out?b.outputMax:b.inputMax;}
-            const float x=plot.getX()+plot.getWidth()*static_cast<float>(i+(fileMode?0:512-count))/512.0f;
-            g.drawVerticalLine(juce::roundToInt(x),mid-hi*amp,mid-lo*amp);
+            const float x=plot.getX()+plot.getWidth()*static_cast<float>(i+(fileMode?0:512-count))/511.0f;
+            return juce::Point<float>{x,mid-(high?hi:lo)*amp};
+        };
+        if(count>1){
+            juce::Path wave; wave.startNewSubPath(point(0,true));
+            for(int i=1;i<count;++i)wave.lineTo(point(i,true));
+            for(int i=count-1;i>=0;--i)wave.lineTo(point(i,false));
+            wave.closeSubPath(); g.fillPath(wave);
+        }
+        if(fileMode&&ready()){
+            g.setColour(Theme::textDim);g.setFont(Theme::mono(11.0f));
+            g.drawText(juce::String(static_cast<double>(job->lengthFrames)/job->sampleRate,2)+" s",label.reduced(8,0),juce::Justification::centredRight);
+            const auto length=processor.fileAudition.duration();
+            if(length>0){
+                const float x=plot.getX()+plot.getWidth()*static_cast<float>(static_cast<double>(processor.fileAudition.currentPosition())/static_cast<double>(length));
+                g.setColour(juce::Colours::white.withAlpha(.65f));g.drawVerticalLine(juce::roundToInt(x),plot.getY(),plot.getBottom());
+            }
         }
     }
 };
