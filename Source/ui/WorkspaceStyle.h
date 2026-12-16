@@ -14,8 +14,8 @@ public:
         const auto r=getLocalBounds().toFloat().reduced(.75f);
         const bool enabled=isEnabled(), selected=getToggleState();
         const bool filled=primary&&enabled;
-        const auto top=filled?Theme::accent:juce::Colour(selected?0xff283628:0xff272b30);
-        const auto bottom=filled?Theme::accent.darker(.12f):juce::Colour(selected?0xff18251b:0xff1a1d21);
+        const auto top=filled?Theme::accent:juce::Colour(!enabled?0xff1b1e21:selected?0xff283628:0xff272b30);
+        const auto bottom=filled?Theme::accent.darker(.12f):juce::Colour(!enabled?0xff17191c:selected?0xff18251b:0xff1a1d21);
         juce::ColourGradient surface(top.brighter(over&&enabled?.10f:0.f).darker(down?.18f:0.f),r.getX(),r.getY(),
                                      bottom,r.getX(),r.getBottom(),false);
         g.setGradientFill(surface);g.fillRoundedRectangle(r,5.f);
@@ -48,7 +48,7 @@ public:
         const float thickness=juce::jmax(3.f,height*.16f);
         g.setColour(juce::Colour(0xff454b50));g.fillRoundedRectangle(left,mid-thickness*.5f,width,thickness,thickness*.5f);
         const float p=juce::jlimit(left,right,position);
-        const auto c=Theme::accent.withAlpha(slider.isEnabled()?.9f:.25f);
+        const auto c=slider.isEnabled()?Theme::accent.withAlpha(.9f):Theme::textDim.withAlpha(.45f);
         g.setColour(c);g.fillRoundedRectangle(left,mid-thickness*.5f,p-left,thickness,thickness*.5f);
         const float radius=juce::jmax(4.f,height*.19f);g.fillEllipse(p-radius,mid-radius,2*radius,2*radius);
     }

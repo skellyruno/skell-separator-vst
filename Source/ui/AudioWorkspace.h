@@ -21,6 +21,10 @@ public:
         for(juce::Component* b:std::array<juce::Component*,8>{&monitor,&file,&browse,&render,&save,&cancel,&drag,&back})
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
+        addAndMakeVisible(outputLabel);
+        outputLabel.setText("OUTPUT",juce::dontSendNotification);
+        outputLabel.setJustificationType(juce::Justification::centredLeft);
+        outputLabel.setColour(juce::Label::textColourId,Theme::text);
         for(juce::Component* c:std::array<juce::Component*,5>{&play,&stop,&loop,&ab,&seek})addAndMakeVisible(*c);
         for(auto* stem:{&ambienceControl,&voiceControl,&reverbControl})addAndMakeVisible(*stem);
         render.primary=true;
@@ -174,7 +178,10 @@ public:
         auto renderGroup=actions.removeFromRight(px(238));
         render.setBounds(renderGroup.removeFromLeft(px(134)));renderGroup.removeFromLeft(px(8));
         cancel.setBounds(renderGroup);
-        actions.removeFromRight(px(8));target.setBounds(actions);
+        actions.removeFromRight(px(8));
+        outputLabel.setBounds(actions.removeFromLeft(px(68)));
+        outputLabel.setFont(Theme::mono(juce::jmax(11.f,static_cast<float>(px(13)))));
+        target.setBounds(actions);
         auto transport=l.transport;
         button(transport,play,78);button(transport,stop,72);button(transport,loop,76);
         button(transport,ab,146);
@@ -192,7 +199,7 @@ public:
     {
         g.fillAll(Theme::background);
         const auto l=layout();
-        auto title=l.top.withTrimmedLeft(px(212)).withTrimmedRight(px(140));
+        auto title=l.top.reduced(px(212),0);
         g.setColour(Theme::text);g.setFont(Theme::display(static_cast<float>(px(18))));
         g.drawText("AUDIO WORKSPACE",title,juce::Justification::centred);
         g.setColour(juce::Colours::white.withAlpha(.08f));
@@ -252,9 +259,11 @@ public:
             const auto hint=viewStale&&viewReady?"Settings changed - render again before audition or export"
                 :target.getSelectedId()==1?"Mix output: Solo and Mute included":"Isolated output: Solo and Mute apply to Mix only";
             auto h=l.hint;
-            auto targetLabel=h.removeFromRight(px(400));
+            auto targetLabel=h.removeFromRight(px(270));
             g.drawFittedText(hint,h,juce::Justification::centredLeft,1,.85f);
-            g.drawText("OUTPUT: "+target.getText(),targetLabel,juce::Justification::centredRight);
+            if(viewReady&&!viewStale)
+                g.drawText(juce::String(job->sampleRate/1000.0,1)+" kHz  /  "+clockText(static_cast<double>(job->lengthFrames)/job->sampleRate),
+                           targetLabel,juce::Justification::centredRight);
             const auto elapsed=processor.fileAudition.rate()>0?static_cast<double>(processor.fileAudition.currentPosition())/processor.fileAudition.rate():0.;
             const auto duration=viewReady?static_cast<double>(job->lengthFrames)/job->sampleRate:0.;
             g.setColour(viewReady&&!viewStale?Theme::text:Theme::textDim);
@@ -300,6 +309,7 @@ private:
     juce::Slider seek;
     std::unique_ptr<FileAuditionWorker> auditionWorker;
     juce::ComboBox target;
+    juce::Label outputLabel;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<WorkspaceRender> job;
     std::unique_ptr<WorkspaceExport> exportJob;
@@ -376,6 +386,7 @@ private:
                     static_cast<juce::Component*>(&render),static_cast<juce::Component*>(&save),
                     static_cast<juce::Component*>(&cancel),static_cast<juce::Component*>(&drag)})
             c->setVisible(v);
+        outputLabel.setVisible(v);
         monitor.setToggleState(!v,juce::dontSendNotification); file.setToggleState(v,juce::dontSendNotification);
         resized();repaint();
     }
@@ -476,7 +487,8 @@ private:
         }
         browse.setEnabled(!working); target.setEnabled(!working);
         render.setEnabled(fileMode&&!working&&source.existsAsFile()); cancel.setEnabled(working);
-        render.primary=!viewReady||viewStale;
+        browse.primary=source==juce::File{}&&!working;
+        render.primary=source!=juce::File{}&&(!viewReady||viewStale);
         save.primary=viewReady&&!viewStale;
         save.setEnabled(fileMode&&!working&&viewReady&&!viewStale);
         drag.setEnabled(fileMode&&!working&&viewReady&&!viewStale);
@@ -504,18 +516,28 @@ private:
         const bool previous=out&&fileMode&&viewReady&&viewStale;
         g.setColour(out&&!previous?Theme::accent:Theme::text);
         g.setFont(Theme::display(juce::jmax(11.f,static_cast<float>(px(13)))));
-        g.drawText(previous?"PREVIOUS RENDER":name,label.reduced(px(10),0),juce::Justification::centredLeft);
+        auto heading=label.reduced(px(10),0);
+        if(fileMode&&viewReady&&!viewStale&&viewPreview&&ab.getToggleState()==out){
+            auto marker=heading.removeFromRight(px(120)).reduced(0,px(3)).toFloat();
+            g.setColour(Theme::accent.withAlpha(.10f));g.fillRoundedRectangle(marker,px(4));
+            g.setColour(Theme::accent);g.setFont(Theme::mono(juce::jmax(10.f,static_cast<float>(px(11)))));
+            g.drawText("A/B SELECTED",marker.toNearestInt(),juce::Justification::centred);
+            heading.removeFromRight(px(6));
+        }
+        g.setColour(out&&!previous?Theme::accent:Theme::text);
+        g.setFont(Theme::display(juce::jmax(11.f,static_cast<float>(px(13)))));
+        g.drawText(previous?"PREVIOUS RENDER":name,heading,juce::Justification::centredLeft);
         auto footer=r.removeFromBottom(px(18));
         auto axis=r.removeFromLeft(px(47));
         auto plot=r.withTrimmedRight(px(12)).reduced(0,px(3)).toFloat();
         const float mid=plot.getCentreY(),amp=plot.getHeight()*0.43f/scale;
         const bool hasData=fileMode?viewReady:!live.empty();
         if(hasData){
-            g.setFont(Theme::mono(juce::jmax(9.5f,static_cast<float>(px(11)))));
+            g.setFont(Theme::mono(juce::jmax(10.5f,static_cast<float>(px(12)))));
             for(int sign:{1,0,-1}){
                 const float y=mid-sign*scale*amp;
                 const auto val=sign==0?juce::String("0"):juce::String(sign*scale,scale>=10.f?0:1);
-                g.setColour(Theme::textDim);g.drawText(val,axis.getX(),juce::roundToInt(y)-px(7),axis.getWidth()-px(6),px(14),juce::Justification::centredRight);
+                g.setColour(Theme::text.withAlpha(.85f));g.drawText(val,axis.getX(),juce::roundToInt(y)-px(8),axis.getWidth()-px(6),px(16),juce::Justification::centredRight);
                 g.setColour(juce::Colours::white.withAlpha(sign==0?.15f:.045f));
                 g.drawHorizontalLine(juce::roundToInt(y),plot.getX(),plot.getRight());
             }
@@ -530,14 +552,25 @@ private:
                         const double secs=i==4&&!fileMode?0.:fileMode?duration*i/4.:-duration*(4-i)/4.;
                         const auto text=juce::String(secs,duration<10.?2:0)+"s";
                         const int width=px(58);
-                        const int left=juce::jlimit(footer.getX(),juce::jmax(footer.getX(),footer.getRight()-width),juce::roundToInt(x)-width/2);
-                        g.setColour(Theme::textDim);g.drawText(text,left,footer.getY(),width,footer.getHeight(),juce::Justification::centred);
+                        const int left=i==0?juce::roundToInt(x):i==4?juce::roundToInt(x)-width:juce::roundToInt(x)-width/2;
+                        g.setColour(Theme::text.withAlpha(.85f));
+                        g.drawText(text,left,footer.getY(),width,footer.getHeight(),
+                                   i==0?juce::Justification::centredLeft:i==4?juce::Justification::centredRight:juce::Justification::centred);
                     }
                 }
             }
             if(!out){
-                g.setColour(Theme::textDim);
-                g.drawText("Shared amplitude and time scale",footer.reduced(px(10),0),juce::Justification::centredRight);
+                g.setColour(Theme::text.withAlpha(.80f));
+                g.drawText("Linear amplitude / shared time scale",footer.reduced(px(12),0),juce::Justification::centredRight);
+            }
+        }
+        if(!fileMode&&!live.empty()&&live.size()<512){
+            const float missing=plot.getWidth()*static_cast<float>(512-live.size())/511.f;
+            auto waiting=plot.withWidth(missing);
+            g.setColour(juce::Colours::black.withAlpha(.22f));g.fillRect(waiting);
+            if(!out&&waiting.getWidth()>px(128)){
+                g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(10.f,static_cast<float>(px(12)))));
+                g.drawText("Collecting history",waiting.toNearestInt(),juce::Justification::centred);
             }
         }
         g.setColour(out?Theme::accent.withAlpha(previous?.30f:.86f):juce::Colour(0xffaeb4bc));

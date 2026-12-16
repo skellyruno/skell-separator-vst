@@ -9,7 +9,10 @@ StemColumn::StemColumn(SkellSeparatorAudioProcessor& p, EditHistory& history, in
     addAndMakeVisible(mute);
     addAndMakeVisible(meter);
     meter.setVisible(!compactLayout);
-    if(compactLayout){solo.setWideLabel(true);mute.setWideLabel(true);}
+    if(compactLayout){
+        solo.setWideLabel(true);mute.setWideLabel(true);
+        gain.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffe5e8e9));
+    }
     gain.setName(heading + " gain");
     gain.setTitle(heading + " gain");
     const auto gainId = stemId + "Gain";
@@ -127,9 +130,11 @@ void StemColumn::resized()
         const int kw=juce::roundToInt(kh*260.0f/331.0f);
         gain.setBounds(juce::roundToInt(7*u),juce::roundToInt(2*u),kw,kh);
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow,false,kw,juce::jmax(14,juce::roundToInt(19*u)));
-        const int width=juce::roundToInt(69*u),height=juce::roundToInt(34*u);
+        const int height=juce::roundToInt(34*u);
         const int x=gain.getRight()+juce::roundToInt(10*u),y=juce::roundToInt(58*u);
-        solo.setBounds(x,y,width,height);mute.setBounds(x+width+juce::roundToInt(6*u),y,width,height);
+        const int gap=juce::jmax(4,juce::roundToInt(6*u));
+        const int width=juce::jmax(1,(getWidth()-x-gap-juce::roundToInt(9*u))/2);
+        solo.setBounds(x,y,width,height);mute.setBounds(x+width+gap,y,width,height);
         meter.setBounds(0,0,1,1);
         return;
     }
