@@ -22,6 +22,7 @@ public:
             addAndMakeVisible(*b);
         addAndMakeVisible(target);
         addAndMakeVisible(outputLabel);
+        outputLabel.setLookAndFeel(&workspaceStyle);
         outputLabel.setText("OUTPUT",juce::dontSendNotification);
         outputLabel.setJustificationType(juce::Justification::centredLeft);
         outputLabel.setColour(juce::Label::textColourId,Theme::text);
@@ -149,7 +150,7 @@ public:
     }
     ~AudioWorkspace() override
     {
-        target.setLookAndFeel(nullptr); seek.setLookAndFeel(nullptr);
+        target.setLookAndFeel(nullptr); seek.setLookAndFeel(nullptr); outputLabel.setLookAndFeel(nullptr);
         stopTimer(); processor.waveformMonitor.enable(false);
         closeAudition(); chooser.reset(); exportJob.reset(); job.reset();
     }
@@ -179,7 +180,7 @@ public:
         render.setBounds(renderGroup.removeFromLeft(px(134)));renderGroup.removeFromLeft(px(8));
         cancel.setBounds(renderGroup);
         actions.removeFromRight(px(8));
-        outputLabel.setBounds(actions.removeFromLeft(px(68)));
+        outputLabel.setBounds(actions.removeFromLeft(px(82)));
         outputLabel.setFont(Theme::mono(juce::jmax(11.f,static_cast<float>(px(13)))));
         target.setBounds(actions);
         auto transport=l.transport;
@@ -570,7 +571,9 @@ private:
             g.setColour(juce::Colours::black.withAlpha(.22f));g.fillRect(waiting);
             if(!out&&waiting.getWidth()>px(128)){
                 g.setColour(Theme::textDim);g.setFont(Theme::mono(juce::jmax(10.f,static_cast<float>(px(12)))));
-                g.drawText("Collecting history",waiting.toNearestInt(),juce::Justification::centred);
+                const auto note=waiting.withSizeKeepingCentre(static_cast<float>(px(145)),static_cast<float>(px(20)));
+                g.setColour(juce::Colour(0xff101215));g.fillRoundedRectangle(note,px(4));
+                g.setColour(Theme::textDim);g.drawText("Collecting history",note.toNearestInt(),juce::Justification::centred);
             }
         }
         g.setColour(out?Theme::accent.withAlpha(previous?.30f:.86f):juce::Colour(0xffaeb4bc));
